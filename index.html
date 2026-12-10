@@ -182,10 +182,14 @@ function pumpSpeech() {
   if (v) { u.voice = v; u.lang = v.lang; } else { u.lang = 'en-US'; }
   u.rate = parseFloat(rateSel.value) || 1;
   u.pitch = 1;
-  u.onend = () => { speaking = false; setTimeout(pumpSpeech, 60); };
-  u.onerror = () => { speaking = false; setTimeout(pumpSpeech, 60); };
+  const done = () => { speaking = false; setTimeout(pumpSpeech, 60); };
+  u.onend = done;
+  u.onerror = done;
   speaking = true;
   try { synth.speak(u); } catch (e) { speaking = false; }
+  // 안전장치: onend 가 오지 않는 경우(오디오 장치 없음·탭 전환 등)에도 큐가 멈추지 않게.
+  const guard = Math.max(6000, (text.length / 9) * 1000 + 4000);
+  setTimeout(() => { if (speaking && synth.speaking === false) { speaking = false; pumpSpeech(); } }, guard);
 }
 
 function setVoice(on) {
@@ -255,10 +259,13 @@ function addLine(line) {
 }
 
 function renderInterim(it) {
-  interimBox.innerHTML = '';
-  if (!it || !it.en) { interimRev = -1; return; }
-  if (it.rev === interimRev) return;
+  if (!it || !it.en) {
+    if (interimRev !== -1) { interimBox.innerHTML = ''; interimRev = -1; }
+    return;
+  }
+  if (it.rev === interimRev) return;   // 같은 중간 결과는 그대로 둔다
   interimRev = it.rev;
+  interimBox.innerHTML = '';
   interimBox.appendChild(makeCard(it, true));
 }
 
