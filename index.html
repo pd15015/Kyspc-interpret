@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b1220">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>KYSPC Live Interpretation</title>
+<style>
+  :root{
+    --bg:#0b1220; --card:#16203a; --card2:#1d2a49; --line:#2b3a5f;
+    --txt:#f4f7ff; --dim:#9fb0d0; --accent:#4da3ff; --ok:#3ddc97; --warn:#ffb020;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;padding:0;background:var(--bg);color:var(--txt);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Malgun Gothic","Apple SD Gothic Neo",Roboto,sans-serif;}
+  body{min-height:100dvh;display:flex;flex-direction:column}
+  header{padding:14px 16px 8px;display:flex;flex-direction:column;gap:4px;position:sticky;top:0;background:linear-gradient(#0b1220 70%,rgba(11,18,32,.85));z-index:5;backdrop-filter:blur(8px)}
+  .brand{display:flex;align-items:center;gap:8px}
+  .dot{width:9px;height:9px;border-radius:50%;background:#475569;flex:0 0 auto;transition:background .3s}
+  .dot.on{background:var(--ok);box-shadow:0 0 8px rgba(61,220,151,.8)}
+  .dot.err{background:var(--warn)}
+  h1{font-size:16px;margin:0;font-weight:700;letter-spacing:.2px}
+  .sub{font-size:12px;color:var(--dim);margin-left:17px}
+
+  .voicewrap{padding:0 16px 10px}
+  #voiceBtn{width:100%;border:0;border-radius:16px;padding:16px 14px;font-size:18px;font-weight:800;
+    background:#22304f;color:#c9d6ee;letter-spacing:.3px;display:flex;align-items:center;justify-content:center;gap:10px;
+    box-shadow:inset 0 0 0 1px var(--line);transition:.15s}
+  #voiceBtn.on{background:linear-gradient(135deg,#1f7a55,#2fbd83);color:#03130c;box-shadow:0 6px 18px rgba(47,189,131,.28)}
+  #voiceBtn:active{transform:scale(.985)}
+  .voiceopts{display:flex;gap:8px;margin-top:8px}
+  .voiceopts label{flex:1;font-size:11px;color:var(--dim);display:flex;flex-direction:column;gap:3px}
+  select{width:100%;background:var(--card);color:var(--txt);border:1px solid var(--line);border-radius:10px;padding:8px;font-size:13px}
+
+  main{flex:1;overflow-y:auto;padding:6px 14px 90px;display:flex;flex-direction:column;gap:10px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px 16px;animation:rise .25s ease-out}
+  @keyframes rise{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
+  .en{font-size:clamp(20px,5.6vw,30px);line-height:1.32;font-weight:700;letter-spacing:.1px}
+  .en:first-letter{text-transform:uppercase}
+  .ko{margin-top:8px;font-size:14px;line-height:1.45;color:#b9c8e6;display:none}
+  body.showko .ko{display:block}
+  #list .card{opacity:.94}
+  #list .card:nth-child(n+2){opacity:.82}
+  #list .card:nth-child(n+4){opacity:.66;font-size:.96em}
+  #list .card:nth-child(n+7){display:none}
+  .interim{background:var(--card2);border-style:dashed;opacity:.95}
+  .interim .en{color:#dbe7ff}
+  .empty{color:var(--dim);text-align:center;padding:48px 10px;font-size:15px;line-height:1.6}
+  .empty .big{font-size:34px;display:block;margin-bottom:10px;opacity:.5}
+
+  footer{position:fixed;left:0;right:0;bottom:0;padding:8px 16px calc(8px + env(safe-area-inset-bottom));
+    background:linear-gradient(rgba(11,18,32,.6),#0b1220 40%);display:flex;align-items:center;gap:12px;font-size:12px;color:var(--dim)}
+  footer .chk{display:flex;align-items:center;gap:6px}
+  footer .net{margin-left:auto}
+  .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:70px;background:#000c;color:#fff;
+    padding:9px 14px;border-radius:999px;font-size:13px;opacity:0;transition:.25s;pointer-events:none}
+  .toast.show{opacity:1}
+  @media (min-width:760px){
+    main,header,.voicewrap{max-width:760px;margin:0 auto;width:100%}
+    footer{justify-content:center}
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><span class="dot" id="dot"></span><h1>KYSPC Live Interpretation</h1></div>
+  <div class="sub" id="subline">코이노스영생장로교회 · English subtitles</div>
+</header>
+
+<div class="voicewrap">
+  <button id="voiceBtn" aria-pressed="false">🔊 English Voice: OFF</button>
+  <div class="voiceopts">
+    <label>Speed
+      <select id="rateSel">
+        <option value="0.85">0.85x</option>
+        <option value="0.9">0.9x</option>
+        <option value="1" selected>1.0x</option>
+        <option value="1.1">1.1x</option>
+      </select>
+    </label>
+    <label>Voice
+      <select id="voiceSel"><option value="">Default</option></select>
+    </label>
+  </div>
+</div>
+
+<main id="subs">
+  <div id="interimBox"></div>
+  <div id="list"></div>
+  <div id="empty" class="empty"><span class="big">🎧</span>Waiting for the interpretation to begin…<br><span style="font-size:13px">통역이 시작되면 영어 자막이 여기에 나옵니다.</span></div>
+</main>
+
+<footer>
+  <label class="chk"><input type="checkbox" id="showKo"> 한국어 원문</label>
+  <span class="net" id="net">연결 중…</span>
+</footer>
+<div class="toast" id="toast"></div>
+
+<script>
+/* ============================================================
+   KYSPC 실시간 통역 · 성도용 화면 (listener)
+   ============================================================ */
+const API_BASE = 'https://script.google.com/macros/s/AKfycbwdJl2iOykcH8dQ_9s4IGhTK5fs4AaRTd8uwjLfhlI2wfwEI7cjvhr7mXuZlX7dM_IkKA/exec';
+const ROOM = (new URLSearchParams(location.search).get('room') || 'main').replace(/[^a-zA-Z0-9_-]/g, '') || 'main';
+
+const el = (id) => document.getElementById(id);
+const dot = el('dot'), net = el('net'), list = el('list'), empty = el('empty'),
+      interimBox = el('interimBox'), voiceBtn = el('voiceBtn'), rateSel = el('rateSel'),
+      voiceSel = el('voiceSel'), showKo = el('showKo'), toast = el('toast');
+
+let since = 0;                 // 마지막으로 받은 seq
+let interimRev = -1;           // 마지막으로 표시한 interim rev
+let idleMs = 0;                // 새 문장 없이 지난 시간(폴링 간격 조절용)
+let failCount = 0;
+let speechOn = false;
+let spokenSeqs = new Set();
+
+/* ---------------- 설정 저장/복원 ---------------- */
+const store = {
+  get(k, d) { try { const v = localStorage.getItem('ki_' + k); return v === null ? d : v; } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem('ki_' + k, v); } catch (e) {} }
+};
+
+/* ---------------- 작은 알림 ---------------- */
+let toastTimer = null;
+function say(msg) {
+  toast.textContent = msg;
+  toast.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toast.classList.remove('show'), 2200);
+}
+
+/* ---------------- 음성(읽어주기) ---------------- */
+const synth = window.speechSynthesis || null;
+let voices = [];
+let queue = [];        // 재생 대기 중인 영어 문장
+let speaking = false;
+
+function loadVoices() {
+  if (!synth) return;
+  voices = (synth.getVoices() || []).filter(v => /^en/i.test(v.lang));
+  const saved = store.get('voiceURI', '');
+  const keep = voiceSel.value || saved;
+  voiceSel.innerHTML = '<option value="">Default</option>';
+  voices.forEach((v, i) => {
+    const o = document.createElement('option');
+    o.value = v.voiceURI || String(i);
+    o.textContent = v.name.replace(/\s*\(.*?\)\s*/g, ' ').trim() + ' · ' + v.lang;
+    voiceSel.appendChild(o);
+  });
+  if (keep) { voiceSel.value = keep; }
+  if (!voiceSel.value && voices.length) {
+    // 자연스러운 미국식 음성 우선
+    const pref = voices.find(v => /samantha|google us english|aria|jenny|zira|female/i.test(v.name)) || voices[0];
+    voiceSel.value = pref.voiceURI || '';
+  }
+}
+if (synth) {
+  loadVoices();
+  synth.onvoiceschanged = loadVoices;
+  setTimeout(loadVoices, 600);
+}
+
+function currentVoice() {
+  const uri = voiceSel.value;
+  if (!uri) return null;
+  return voices.find(v => v.voiceURI === uri) || null;
+}
+
+function speakText(text) {
+  if (!synth || !text) return;
+  queue.push(text);
+  pumpSpeech();
+}
+
+function pumpSpeech() {
+  if (!synth || speaking || !queue.length) return;
+  const text = queue.shift();
+  const u = new SpeechSynthesisUtterance(text);
+  const v = currentVoice();
+  if (v) { u.voice = v; u.lang = v.lang; } else { u.lang = 'en-US'; }
+  u.rate = parseFloat(rateSel.value) || 1;
+  u.pitch = 1;
+  u.onend = () => { speaking = false; setTimeout(pumpSpeech, 60); };
+  u.onerror = () => { speaking = false; setTimeout(pumpSpeech, 60); };
+  speaking = true;
+  try { synth.speak(u); } catch (e) { speaking = false; }
+}
+
+function setVoice(on) {
+  speechOn = on;
+  voiceBtn.classList.toggle('on', on);
+  voiceBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+  voiceBtn.textContent = on ? '🔊 English Voice: ON' : '🔊 English Voice: OFF';
+  store.set('speech', on ? '1' : '0');
+
+  if (!synth) { say('이 브라우저는 음성 읽기를 지원하지 않습니다.'); return; }
+
+  if (on) {
+    // iOS Safari / Android Chrome: 이 탭(사용자 손가락) 안에서 첫 speak 가 있어야 잠금이 풀린다.
+    try {
+      const warm = new SpeechSynthesisUtterance('English interpretation is on.');
+      warm.volume = 1; warm.rate = 1; warm.lang = 'en-US';
+      const v = currentVoice(); if (v) warm.voice = v;
+      synth.speak(warm);
+    } catch (e) {}
+    keepAwake();
+    pumpSpeech();
+  } else {
+    queue = [];
+    try { synth.cancel(); } catch (e) {}
+    speaking = false;
+  }
+}
+
+voiceBtn.addEventListener('click', () => setVoice(!speechOn));
+rateSel.addEventListener('change', () => { store.set('rate', rateSel.value); });
+voiceSel.addEventListener('change', () => { store.set('voiceURI', voiceSel.value); });
+
+/* ---------------- 화면 유지 (wake lock) ---------------- */
+let wl = null;
+async function keepAwake() {
+  try {
+    if ('wakeLock' in navigator) wl = await navigator.wakeLock.request('screen');
+  } catch (e) {}
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && speechOn) keepAwake();
+});
+
+/* ---------------- 자막 렌더링 ---------------- */
+function makeCard(line, isInterim) {
+  const d = document.createElement('div');
+  d.className = 'card' + (isInterim ? ' interim' : '');
+  if (line.seq) d.dataset.seq = line.seq;
+  const en = document.createElement('div');
+  en.className = 'en';
+  en.textContent = line.en || '';
+  const ko = document.createElement('div');
+  ko.className = 'ko';
+  ko.textContent = line.ko || '';
+  d.appendChild(en); d.appendChild(ko);
+  return d;
+}
+
+function addLine(line) {
+  if (!line || !line.seq || spokenSeqs.has(line.seq)) return;
+  spokenSeqs.add(line.seq);
+  empty.style.display = 'none';
+  const card = makeCard(line, false);
+  list.insertBefore(card, list.firstChild);
+  while (list.children.length > 12) list.removeChild(list.lastChild);
+  if (speechOn) speakText(line.en || '');
+}
+
+function renderInterim(it) {
+  interimBox.innerHTML = '';
+  if (!it || !it.en) { interimRev = -1; return; }
+  if (it.rev === interimRev) return;
+  interimRev = it.rev;
+  interimBox.appendChild(makeCard(it, true));
+}
+
+function resetAll() {
+  since = 0; interimRev = -1; spokenSeqs = new Set();
+  list.innerHTML = ''; interimBox.innerHTML = ''; empty.style.display = '';
+  queue = []; speaking = false;
+  if (synth) { try { synth.cancel(); } catch (e) {} }
+}
+
+/* ---------------- 폴링 ---------------- */
+function nextDelay() {
+  // 새 문장이 없을 때는 간격을 늘려 구글 서버 호출 수를 아낀다(무료 할당량 보호).
+  if (idleMs < 20000) return 1200;
+  if (idleMs < 60000) return 2000;
+  return 3000;
+}
+
+async function poll() {
+  const url = API_BASE + '?api=poll&room=' + encodeURIComponent(ROOM) +
+              '&since=' + since + '&_=' + Date.now();
+  let ok = false;
+  try {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 12000);
+    const r = await fetch(url, { credentials: 'omit', cache: 'no-store', signal: ctl.signal });
+    clearTimeout(timer);
+    const j = await r.json();
+    ok = !!j.ok;
+
+    if (ok) {
+      failCount = 0;
+      net.textContent = '연결됨';
+      dot.className = 'dot on';
+
+      if (j.latestSeq === 0 && (j.lines || []).length === 0 && !j.interim && since > 0) {
+        // 방이 비워졌다 (Clear Room)
+        resetAll();
+      }
+
+      const lines = (j.lines || []).slice().sort((a, b) => a.seq - b.seq);
+      if (lines.length) {
+        idleMs = 0;
+        lines.forEach(addLine);
+        if (j.latestSeq > since) since = j.latestSeq;
+      } else {
+        idleMs += nextDelay();
+      }
+      if (typeof j.latestSeq === 'number' && j.latestSeq > since) since = j.latestSeq;
+      renderInterim(j.interim);
+    }
+  } catch (e) {
+    ok = false;
+  }
+  if (!ok) {
+    failCount++;
+    dot.className = 'dot err';
+    net.textContent = failCount > 2 ? '연결 재시도 중…' : '연결 확인 중…';
+  }
+  setTimeout(poll, nextDelay());
+}
+
+/* ---------------- 시작 ---------------- */
+(function init() {
+  if (store.get('speech', '') === '1') setVoice(true);
+  rateSel.value = store.get('rate', '1');
+  if (store.get('showko', '') === '1') { showKo.checked = true; document.body.classList.add('showko'); }
+  showKo.addEventListener('change', () => {
+    document.body.classList.toggle('showko', showKo.checked);
+    store.set('showko', showKo.checked ? '1' : '0');
+  });
+  el('subline').textContent = '코이노스영생장로교회 · English subtitles · room: ' + ROOM;
+  poll();
+})();
+
+window.__kiReady = true;
+</script>
+</body>
+</html>
