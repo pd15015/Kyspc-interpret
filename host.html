@@ -342,21 +342,20 @@ async function pump() {
   pumping = true;
   while (queue.length) {
     const item = queue.shift();
-    let ok = false;
+    let ok = false, res = null;
     for (let attempt = 0; attempt < 2 && !ok; attempt++) {
       try {
         const j = await api(item);
-        if (j && j.ok) { ok = true; break; }
+        if (j && j.ok) { ok = true; res = j; break; }
         if (j && j.error === 'bad_pin') { setErr('PIN이 만료되었습니다. 새로고침 후 다시 들어와 주세요.'); queue.length = 0; break; }
-        if (j && j.error === 'translate_failed') { ok = false; }
       } catch (e) {}
       await new Promise(r => setTimeout(r, 700));
     }
     if (ok) {
       sent++;
       cSent.textContent = sent;
-      cLast.textContent = '지금';
-      if (item.action === 'translate') addLog(item.ko, item._en || '', false);
+      cLast.textContent = new Date().toTimeString().slice(0, 5);
+      if (item.action === 'translate') addLog(item.ko, (res && res.en) || '', false);
     } else {
       failed++;
       cFail.textContent = failed;
