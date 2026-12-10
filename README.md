@@ -3,8 +3,8 @@
 교회 믹서에서 나오는 한국어 설교를 **영어 자막 + 영어 음성**으로 실시간 통역해 주는 웹앱입니다.
 성도는 QR 코드만 찍으면 자기 폰에서 바로 볼 수 있고, 앱 설치나 로그인이 필요 없습니다.
 
-- 성도용 화면: `index.html` — `https://pd15015.github.io/kyspc-interpret/?room=main`
-- 방송실 화면: `host.html` — `https://pd15015.github.io/kyspc-interpret/host.html`
+- 성도용 화면: `index.html` — `https://pd15015.github.io/Kyspc-interpret/?room=main`
+- 방송실 화면: `host.html` — `https://pd15015.github.io/Kyspc-interpret/host.html`
 
 ## 구성
 
