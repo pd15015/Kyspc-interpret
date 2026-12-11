@@ -62,6 +62,10 @@
   .manual button{white-space:nowrap}
   .counters{display:flex;gap:16px;font-size:12px;color:var(--dim);margin-top:12px;flex-wrap:wrap}
   .counters b{color:var(--txt)}
+  .speedrow{display:flex;align-items:center;gap:10px;margin-top:14px;font-size:13px;color:var(--dim)}
+  .speedrow>span{flex:0 0 auto;white-space:nowrap}
+  .speedrow select{flex:1;max-width:250px;padding:9px 10px;font-size:13px}
+  .hintline{font-size:11.5px;color:#7f92b6;margin:6px 0 0;line-height:1.5}
 
   /* 기록 */
   .log{max-height:44vh;overflow-y:auto;display:flex;flex-direction:column;gap:8px}
@@ -135,7 +139,15 @@
           <div class="statebar"><span class="pulse" id="pulse"></span><span id="stateText">대기 중 — 통역 시작을 누르세요</span></div>
           <div id="liveKo"><span class="ph">마이크로 들리는 한국어가 여기에 표시됩니다.</span></div>
           <div id="err"></div>
-          <label class="chk"><input type="checkbox" id="fastMode" checked> 빠른 모드 — 말하는 중간에도 미리 번역 (지연 ↓, 호출 ↑)</label>
+          <div class="speedrow">
+            <span>끊어 읽기 속도</span>
+            <select id="speedSel">
+              <option value="fast">빠름 · 0.7초 쉼</option>
+              <option value="normal">보통 · 1.2초 쉼</option>
+              <option value="final">문장 끝</option>
+            </select>
+          </div>
+          <p class="hintline" id="speedHint"></p>
           <div class="manual">
             <input id="manualIn" placeholder="한국어 직접 입력 (공지·광고 등)">
             <button id="sendBtn">보내기</button>
@@ -197,7 +209,7 @@ const pinInput = $('pinInput'), gateError = $('gateError'), gate = $('gate'), ap
 const urlText = $('urlText'), urlInput = $('urlInput'), qrbox = $('qrbox'), fsQr = $('fsQr');
 const roomInput = $('roomInput');
 const startBtn = $('startBtn'), pulse = $('pulse'), stateText = $('stateText'), liveKo = $('liveKo'), errBox = $('err');
-const fastMode = $('fastMode'), manualIn = $('manualIn'), sendBtn = $('sendBtn'),
+const manualIn = $('manualIn'), sendBtn = $('sendBtn'),
       logBox = $('log'), cSent = $('cSent'), cFail = $('cFail'), cLast = $('cLast');
 
 let PIN = '';
@@ -249,7 +261,7 @@ async function enterApp() {
   app.style.display = '';
   roomInput.value = ROOM;
   buildQr();
-  if (store.get('fast', '1') === '0') fastMode.checked = false;
+  applySpeedUi();
 }
 
 $('pinBtn').addEventListener('click', async () => {
@@ -367,8 +379,35 @@ async function pump() {
 
 /* ---------------- 음성 인식 ---------------- */
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-let rec = null, wantActive = false, starting = false, restartTimer = null;
-let lastInterimSent = '', lastInterimAt = 0, quietTimer = null;
+let rec = null, wantActive = false, starting = false, restartTimer = null, tickTimer = null;
+
+/* ---- 끊어 읽기 속도 ---- */
+const SPEEDS = {
+  fast:   { pause: 700,  maxChars: 22, minChars: 4, hardChars: 30,
+            hint: '말이 0.7초 멈추면 바로 끊어 번역합니다. 22자가 넘으면 말하는 중간에도 끊어 보냅니다.' },
+  normal: { pause: 1200, maxChars: 35, minChars: 6, hardChars: 48,
+            hint: '말이 1.2초 멈추면 끊어 번역합니다. 35자가 넘으면 말하는 중간에도 끊어 보냅니다.' },
+  final:  { pause: 0,    maxChars: 0,  minChars: 0, hardChars: 0,
+            hint: '문장이 완전히 끝날 때까지 기다렸다가 한 번에 번역합니다. (지연이 깁니다)' }
+};
+const speedSel = $('speedSel'), speedHint = $('speedHint');
+let speedKey = SPEEDS[store.get('speed', 'fast')] ? store.get('speed', 'fast') : 'fast';
+function speedCfg() { return SPEEDS[speedKey] || SPEEDS.fast; }
+function applySpeedUi() {
+  if (speedSel) speedSel.value = speedKey;
+  if (speedHint) speedHint.textContent = speedCfg().hint;
+}
+if (speedSel) speedSel.addEventListener('change', () => {
+  speedKey = SPEEDS[speedSel.value] ? speedSel.value : 'fast';
+  store.set('speed', speedKey);
+  applySpeedUi();
+});
+applySpeedUi();
+
+/* ---- 진행 중인 문장 상태 ---- */
+const segs = new Map();     // 크롬 결과 인덱스 → { text, sent, changedAt }
+let lastSent = { ko: '', at: 0 };
+let finalWatermark = -1;    // 이미 처리한 확정 결과 인덱스 (같은 확정을 두 번 보내지 않게)
 
 function setErr(msg) { errBox.textContent = msg || ''; }
 
@@ -382,24 +421,124 @@ function showLiveKo(text) {
   liveKo.textContent = text;
 }
 
-function sendFinal(ko) {
-  ko = (ko || '').replace(/\s+/g, ' ').trim();
-  if (!ko) return;
-  lastInterimSent = '';           // 확정 문장이 나오면 중간 미리번역 초기화
-  clearTimeout(quietTimer);
-  enqueue({ action: 'translate', ko: ko });
+function norm(s) { return String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); }
+
+/* 이미 보낸 부분(sent)을 뺀 나머지.
+   크롬이 앞 단어를 살짝 고쳐도 이미 보낸 말을 다시 보내지 않도록 단어 단위로 맞춘다. */
+function unsentPart(cur, sent) {
+  cur = norm(cur); sent = norm(sent);
+  if (!sent) return cur;
+  if (cur === sent) return '';
+  if (cur.indexOf(sent) === 0) return cur.slice(sent.length).trim();
+  const sw = sent.split(' '), cw = cur.split(' ');
+  let i = 0;
+  while (i < sw.length && i < cw.length && sw[i] === cw[i]) i++;
+  if (i < sw.length && i < cw.length) {
+    const a = sw[i], b = cw[i];
+    if (b.indexOf(a) === 0 || a.indexOf(b) === 0) i++;   // 한 단어만 부분적으로 겹친 경우
+  }
+  if (i >= cw.length) return '';                          // interim 이 줄어든 경우
+  return cw.slice(i).join(' ');
 }
 
-function sendInterim(ko) {
-  ko = (ko || '').replace(/\s+/g, ' ').trim();
-  if (!ko || ko.length < 8) return;
+/* 끊어도 자연스러운 자리(어미·조사 뒤, 쉼표·마침표 뒤).
+   마지막 단어는 크롬이 아직 고칠 수 있어 후보에서 뺀다.
+   '고자·지만' 처럼 뒤에 서술어가 붙어야 하는 어미는 넣지 않는다(문장이 토막 난다). */
+const CUT_END = /(다|요|죠|네|까|고|며|서|면|데)$/;
+const CUT_PUNCT = /[.,;:!?…~"'”’)]$/;
+/* 접속어만 남는 조각은 보내지 않는다(다음 문장과 붙어야 말이 된다) */
+const CONNECTORS = { '그리고': 1, '그러나': 1, '그러면': 1, '그래서': 1, '그런데': 1, '또한': 1, '또': 1,
+  '왜냐하면': 1, '즉': 1, '하지만': 1, '그러므로': 1, '그러니까': 1, '그래': 1 };
+function isStub(s) {
+  const w = norm(s).split(' ');
+  return w.length === 1 && !!CONNECTORS[w[0].replace(/[.,;:!?…]+$/, '')];
+}
+function boundaryCuts(s) {
+  const cuts = [];
+  const toks = String(s || '').split(' ');
+  let idx = 0;
+  for (let k = 0; k < toks.length - 1; k++) {
+    idx += toks[k].length;
+    if (CUT_END.test(toks[k]) || CUT_PUNCT.test(toks[k])) cuts.push(idx);
+    idx += 1;
+  }
+  return cuts;
+}
+
+/* 확정된 조각을 서버로 보낸다 */
+function sendChunk(ko) {
+  ko = norm(ko);
+  if (!ko) return false;
+  if (ko === lastSent.ko && Date.now() - lastSent.at < 2000) return false;  // 같은 조각 두 번 방지
+  lastSent = { ko: ko, at: Date.now() };
+  enqueue({ action: 'translate', ko: ko });
+  return true;
+}
+
+function markSent(s, chunk) {
+  s.sent = norm(s.sent ? s.sent + ' ' + chunk : chunk);
+}
+
+/* 글자 수 + 끊김 자리에서 바로 끊기 (말하는 중간에도) */
+function flushByLength(s) {
+  const c = speedCfg();
+  if (!c.maxChars) return false;
+  const rest = unsentPart(s.text, s.sent);
+  if (rest.length < c.maxChars) return false;
+  let cut = -1;
+  const cuts = boundaryCuts(rest);
+  for (let k = 0; k < cuts.length; k++) {
+    if (cuts[k] > c.hardChars) continue;
+    if (rest.slice(0, cuts[k]).trim().split(' ').length < 2) continue;   // 한 단어짜리 토막 금지
+    cut = cuts[k];
+  }
+  if (cut <= 0) {
+    if (rest.length < c.hardChars) return false;
+    const sp = rest.lastIndexOf(' ', c.hardChars);
+    if (sp <= 0) return false;        // 단어를 잘라 내지 않고 기다린다
+    if (rest.slice(0, sp).trim().split(' ').length < 2) return false;
+    cut = sp;
+  }
+  const chunk = rest.slice(0, cut).trim();
+  if (!chunk) return false;
+  markSent(s, chunk);
+  return sendChunk(chunk);
+}
+
+/* 쉼(무음) 타이머: interim 이 설정 시간 동안 그대로면 남은 부분을 통째로 보낸다 */
+function flushOnPause() {
+  if (!wantActive) return;
+  const c = speedCfg();
+  if (!c.pause) return;
   const now = Date.now();
-  if (now - lastInterimAt < 1800) return;
-  if (ko === lastInterimSent) return;
-  if (lastInterimSent && ko.startsWith(lastInterimSent) === false && ko.length < lastInterimSent.length) return;
-  lastInterimSent = ko;
-  lastInterimAt = now;
-  enqueue({ action: 'interim', ko: ko });
+  segs.forEach((s) => {
+    const rest = unsentPart(s.text, s.sent);
+    if (!rest || rest.length < c.minChars) return;
+    if (isStub(rest)) return;                    // '그리고'만 남았으면 다음 말을 기다린다
+    if (now - (s.changedAt || now) < c.pause) return;
+    markSent(s, rest);
+    sendChunk(rest);
+  });
+}
+
+/* 남은 interim 을 모두 보낸다 (정지·연결 끊김 직전) */
+function flushAll() {
+  segs.forEach((s) => {
+    const rest = unsentPart(s.text, s.sent);
+    if (!rest) return;
+    markSent(s, rest);
+    sendChunk(rest);
+  });
+}
+
+function openInterim(results) {
+  for (let i = results.length - 1; i >= 0; i--) {
+    const res = results[i];
+    if (res.isFinal) break;
+    const t = norm(res[0] ? res[0].transcript : '');
+    if (t) return t;
+  }
+  return '';
 }
 
 function buildRecognition() {
@@ -409,28 +548,42 @@ function buildRecognition() {
   r.interimResults = true;
   r.maxAlternatives = 1;
 
-  r.onstart = () => { starting = false; setState('live', '듣는 중 — 말씀을 인식하고 있습니다'); setErr(''); };
+  r.onstart = () => {
+    starting = false;
+    segs.clear();
+    finalWatermark = -1;
+    setState('live', '듣는 중 — 말씀을 인식하고 있습니다');
+    setErr('');
+  };
 
   r.onresult = (e) => {
-    let finals = '', interim = '';
-    for (let i = e.resultIndex; i < e.results.length; i++) {
+    const now = Date.now();
+    let liveText = '';
+    const start = Math.max(0, e.resultIndex || 0);
+
+    for (let i = start; i < e.results.length; i++) {
       const res = e.results[i];
-      const txt = res[0] ? res[0].transcript : '';
-      if (res.isFinal) finals += txt + ' ';
-      else interim += txt;
-    }
-    if (interim.trim()) {
-      showLiveKo(interim.trim());
-      if (fastMode.checked) {
-        clearTimeout(quietTimer);
-        const snapshot = interim;
-        quietTimer = setTimeout(() => sendInterim(snapshot), 900);
+      const txt = norm(res[0] ? res[0].transcript : '');
+      if (!txt) continue;
+      let s = segs.get(i);
+      if (!s) { s = { text: '', sent: '', changedAt: 0 }; segs.set(i, s); }
+
+      if (res.isFinal) {
+        if (i <= finalWatermark) continue;        // 이미 보낸 확정 결과
+        finalWatermark = i;
+        const tail = unsentPart(txt, s.sent);     // 이미 보낸 앞부분은 빼고 나머지만
+        segs.delete(i);
+        if (tail) sendChunk(tail);
+        liveText = txt;
+      } else {
+        if (txt !== s.text) { s.text = txt; s.changedAt = now; }
+        liveText = txt;
+        flushByLength(s);
       }
     }
-    if (finals.trim()) {
-      showLiveKo(finals.trim());
-      sendFinal(finals);
-    }
+
+    const open = openInterim(e.results);
+    showLiveKo(open || liveText || '');
   };
 
   r.onerror = (e) => {
@@ -451,6 +604,8 @@ function buildRecognition() {
 
   r.onend = () => {
     starting = false;
+    flushAll();               // 끊기기 전에 남은 말은 보낸다
+    segs.clear();
     if (!wantActive) return;
     setState('', '다시 연결 중…');
     clearTimeout(restartTimer);
@@ -468,16 +623,21 @@ function startRecognition() {
     return;
   }
   wantActive = true;
+  applySpeedUi();
   if (!rec) rec = buildRecognition();
   try { rec.start(); starting = true; setState('live', '마이크 연결 중…'); }
   catch (e) { /* 이미 시작됨 */ }
   startBtn.textContent = '■ 통역 정지';
+  clearInterval(tickTimer);
+  tickTimer = setInterval(flushOnPause, 120);   // 쉼(무음) 감시
   keepAwake();
 }
 
 function stopRecognition() {
   wantActive = false;
   clearTimeout(restartTimer);
+  clearInterval(tickTimer); tickTimer = null;
+  flushAll();               // 남은 말은 보내고 (segs 는 onend 에서 정리)
   if (rec) { try { rec.stop(); } catch (e) {} }
   setState('', '정지됨 — 통역 시작을 누르면 다시 시작합니다');
   startBtn.textContent = '▶ 통역 시작';
@@ -488,8 +648,6 @@ startBtn.addEventListener('click', () => {
   if (wantActive) stopRecognition();
   else startRecognition();
 });
-
-fastMode.addEventListener('change', () => store.set('fast', fastMode.checked ? '1' : '0'));
 
 /* ---------------- 기록 ---------------- */
 function addLog(ko, en, isFail) {
