@@ -36,16 +36,17 @@
   main{flex:1;overflow-y:auto;padding:6px 14px 90px;display:flex;flex-direction:column;gap:10px}
   .card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px 16px;animation:rise .25s ease-out}
   @keyframes rise{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
-  .en{font-size:clamp(20px,5.6vw,30px);line-height:1.32;font-weight:700;letter-spacing:.1px}
-  .en:first-letter{text-transform:uppercase}
-  .ko{margin-top:8px;font-size:14px;line-height:1.45;color:#b9c8e6;display:none}
-  body.showko .ko{display:block}
+  .maintext{font-size:clamp(20px,5.6vw,30px);line-height:1.34;font-weight:700;letter-spacing:.1px}
+  .maintext:first-letter{text-transform:uppercase}
+  .card[data-lang="ko"] .maintext{letter-spacing:0;line-height:1.4}
+  .origtext{margin-top:8px;font-size:14px;line-height:1.45;color:#b9c8e6;display:none}
+  body.showorig .origtext{display:block}
   #list .card{opacity:.94}
   #list .card:nth-child(n+2){opacity:.82}
   #list .card:nth-child(n+4){opacity:.66;font-size:.96em}
   #list .card:nth-child(n+7){display:none}
   .interim{background:var(--card2);border-style:dashed;opacity:.95}
-  .interim .en{color:#dbe7ff}
+  .interim .maintext{color:#dbe7ff}
   .empty{color:var(--dim);text-align:center;padding:48px 10px;font-size:15px;line-height:1.6}
   .empty .big{font-size:34px;display:block;margin-bottom:10px;opacity:.5}
 
@@ -65,7 +66,7 @@
 <body>
 <header>
   <div class="brand"><span class="dot" id="dot"></span><h1>KYSPC Live Interpretation</h1></div>
-  <div class="sub" id="subline">코이노스영생장로교회 · English subtitles</div>
+  <div class="sub" id="subline">코이노스영생장로교회 · Live interpretation</div>
 </header>
 
 <div class="voicewrap">
@@ -80,7 +81,7 @@
       </select>
     </label>
     <label>Voice
-      <select id="voiceSel"><option value="">Default</option></select>
+      <select id="voiceSel"><option value="">자동 (Auto)</option></select>
     </label>
   </div>
 </div>
@@ -88,11 +89,11 @@
 <main id="subs">
   <div id="interimBox"></div>
   <div id="list"></div>
-  <div id="empty" class="empty"><span class="big">🎧</span>Waiting for the interpretation to begin…<br><span style="font-size:13px">통역이 시작되면 영어 자막이 여기에 나옵니다.</span></div>
+  <div id="empty" class="empty"><span class="big">🎧</span>Waiting for the interpretation to begin…<br><span style="font-size:13px">통역이 시작되면 자막이 여기에 나옵니다.</span></div>
 </main>
 
 <footer>
-  <label class="chk"><input type="checkbox" id="showKo"> 한국어 원문</label>
+  <label class="chk"><input type="checkbox" id="showKo"> <span id="origLabel">한국어 원문</span></label>
   <span class="net" id="net">연결 중…</span>
 </footer>
 <div class="toast" id="toast"></div>
@@ -100,6 +101,9 @@
 <script>
 /* ============================================================
    KYSPC 실시간 통역 · 성도용 화면 (listener)
+   문장마다 tgt(번역 언어)를 보고 자막과 음성 언어를 자동으로 고른다.
+     tgt = 'en'  → 영어 자막·영어 음성 (한국어 말씀을 영어로)
+     tgt = 'ko'  → 한국어 자막·한국어 음성 (영어 말씀을 한국어로)
    ============================================================ */
 const API_BASE = 'https://script.google.com/macros/s/AKfycbwdJl2iOykcH8dQ_9s4IGhTK5fs4AaRTd8uwjLfhlI2wfwEI7cjvhr7mXuZlX7dM_IkKA/exec';
 const ROOM = (new URLSearchParams(location.search).get('room') || 'main').replace(/[^a-zA-Z0-9_-]/g, '') || 'main';
@@ -107,13 +111,14 @@ const ROOM = (new URLSearchParams(location.search).get('room') || 'main').replac
 const el = (id) => document.getElementById(id);
 const dot = el('dot'), net = el('net'), list = el('list'), empty = el('empty'),
       interimBox = el('interimBox'), voiceBtn = el('voiceBtn'), rateSel = el('rateSel'),
-      voiceSel = el('voiceSel'), showKo = el('showKo'), toast = el('toast');
+      voiceSel = el('voiceSel'), showKo = el('showKo'), toast = el('toast'), origLabel = el('origLabel');
 
 let since = 0;                 // 마지막으로 받은 seq
 let interimRev = -1;           // 마지막으로 표시한 interim rev
 let idleMs = 0;                // 새 문장 없이 지난 시간(폴링 간격 조절용)
 let failCount = 0;
 let speechOn = false;
+let lang = 'en';               // 지금 자막 언어(마지막으로 받은 tgt)
 let spokenSeqs = new Set();
 
 /* ---------------- 설정 저장/복원 ---------------- */
@@ -133,53 +138,59 @@ function say(msg) {
 
 /* ---------------- 음성(읽어주기) ---------------- */
 const synth = window.speechSynthesis || null;
-let voices = [];
-let queue = [];        // 재생 대기 중인 영어 문장
+let allVoices = [];            // 영어·한국어 음성만
+let queue = [];                // { text, lang } 재생 대기
 let speaking = false;
+const voiceChoice = { en: store.get('voice_en', ''), ko: store.get('voice_ko', '') };
+
+function voicesFor(lg) {
+  return allVoices.filter(v => String(v.lang || '').toLowerCase().indexOf(lg) === 0);
+}
 
 function loadVoices() {
   if (!synth) return;
-  voices = (synth.getVoices() || []).filter(v => /^en/i.test(v.lang));
-  const saved = store.get('voiceURI', '');
-  const keep = voiceSel.value || saved;
-  voiceSel.innerHTML = '<option value="">Default</option>';
-  voices.forEach((v, i) => {
+  allVoices = (synth.getVoices() || []).filter(v => /^(en|ko)/i.test(v.lang || ''));
+  refreshVoiceSelect();
+}
+
+/* 음성 목록은 지금 자막 언어의 음성만 보여 준다(영어 자막이면 영어 음성). */
+function refreshVoiceSelect() {
+  if (!voiceSel) return;
+  const list_ = voicesFor(lang);
+  const keep = voiceChoice[lang] || '';
+  voiceSel.innerHTML = '<option value="">자동 (Auto)</option>';
+  list_.forEach((v, i) => {
     const o = document.createElement('option');
     o.value = v.voiceURI || String(i);
     o.textContent = v.name.replace(/\s*\(.*?\)\s*/g, ' ').trim() + ' · ' + v.lang;
     voiceSel.appendChild(o);
   });
-  if (keep) { voiceSel.value = keep; }
-  if (!voiceSel.value && voices.length) {
-    // 자연스러운 미국식 음성 우선
-    const pref = voices.find(v => /samantha|google us english|aria|jenny|zira|female/i.test(v.name)) || voices[0];
-    voiceSel.value = pref.voiceURI || '';
-  }
-}
-if (synth) {
-  loadVoices();
-  synth.onvoiceschanged = loadVoices;
-  setTimeout(loadVoices, 600);
+  voiceSel.value = list_.some(v => v.voiceURI === keep) ? keep : '';
 }
 
-function currentVoice() {
-  const uri = voiceSel.value;
-  if (!uri) return null;
-  return voices.find(v => v.voiceURI === uri) || null;
+function pickVoice(lg) {
+  const want = voiceChoice[lg];
+  if (want) { const v = allVoices.find(v => v.voiceURI === want); if (v) return v; }
+  const list_ = voicesFor(lg);
+  if (!list_.length) return null;
+  if (lg === 'ko') return list_.find(v => /yuna|google|여성|female/i.test(v.name)) || list_[0];
+  // 자연스러운 미국식 음성 우선
+  return list_.find(v => /samantha|google us english|aria|jenny|zira|female/i.test(v.name)) || list_[0];
 }
 
-function speakText(text) {
+function speakText(text, lg) {
   if (!synth || !text) return;
-  queue.push(text);
+  queue.push({ text: text, lang: (lg === 'ko' ? 'ko' : 'en') });
   pumpSpeech();
 }
 
 function pumpSpeech() {
   if (!synth || speaking || !queue.length) return;
-  const text = queue.shift();
+  const item = queue.shift();
+  const text = item.text, lg = item.lang;
   const u = new SpeechSynthesisUtterance(text);
-  const v = currentVoice();
-  if (v) { u.voice = v; u.lang = v.lang; } else { u.lang = 'en-US'; }
+  const v = pickVoice(lg);
+  if (v) { u.voice = v; u.lang = v.lang; } else { u.lang = lg === 'ko' ? 'ko-KR' : 'en-US'; }
   u.rate = parseFloat(rateSel.value) || 1;
   u.pitch = 1;
   const done = () => { speaking = false; setTimeout(pumpSpeech, 60); };
@@ -192,21 +203,51 @@ function pumpSpeech() {
   setTimeout(() => { if (speaking && synth.speaking === false) { speaking = false; pumpSpeech(); } }, guard);
 }
 
+function voiceLabel() {
+  return lang === 'ko' ? '🔊 한국어 음성' : '🔊 English Voice';
+}
+
+function renderVoiceBtn() {
+  voiceBtn.classList.toggle('on', speechOn);
+  voiceBtn.setAttribute('aria-pressed', speechOn ? 'true' : 'false');
+  voiceBtn.textContent = voiceLabel() + (speechOn ? ': ON' : ': OFF');
+}
+
+function applyLangUi() {
+  origLabel.textContent = lang === 'ko' ? '영어 원문' : '한국어 원문';
+  el('subline').textContent = '코이노스영생장로교회 · ' +
+    (lang === 'ko' ? '한국어 자막 · Korean subtitles' : 'English subtitles') + ' · room: ' + ROOM;
+  renderVoiceBtn();
+  refreshVoiceSelect();
+}
+
+function setLang(lg) {
+  lg = lg === 'ko' ? 'ko' : 'en';
+  if (lg === lang) return;
+  lang = lg;
+  store.set('lang', lg);
+  applyLangUi();
+  if (speechOn) {          // 언어가 바뀌면 다른 언어로 대기 중이던 문장은 버린다
+    queue = [];
+    try { synth.cancel(); } catch (e) {}
+    speaking = false;
+  }
+}
+
 function setVoice(on) {
   speechOn = on;
-  voiceBtn.classList.toggle('on', on);
-  voiceBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
-  voiceBtn.textContent = on ? '🔊 English Voice: ON' : '🔊 English Voice: OFF';
   store.set('speech', on ? '1' : '0');
+  renderVoiceBtn();
 
   if (!synth) { say('이 브라우저는 음성 읽기를 지원하지 않습니다.'); return; }
 
   if (on) {
     // iOS Safari / Android Chrome: 이 탭(사용자 손가락) 안에서 첫 speak 가 있어야 잠금이 풀린다.
     try {
-      const warm = new SpeechSynthesisUtterance('English interpretation is on.');
-      warm.volume = 1; warm.rate = 1; warm.lang = 'en-US';
-      const v = currentVoice(); if (v) warm.voice = v;
+      const warm = new SpeechSynthesisUtterance(lang === 'ko' ? '한국어 통역 음성입니다.' : 'English interpretation is on.');
+      warm.volume = 1; warm.rate = 1;
+      const v = pickVoice(lang);
+      if (v) { warm.voice = v; warm.lang = v.lang; } else { warm.lang = lang === 'ko' ? 'ko-KR' : 'en-US'; }
       synth.speak(warm);
     } catch (e) {}
     keepAwake();
@@ -218,9 +259,18 @@ function setVoice(on) {
   }
 }
 
+if (synth) {
+  loadVoices();
+  synth.onvoiceschanged = loadVoices;
+  setTimeout(loadVoices, 600);
+}
+
 voiceBtn.addEventListener('click', () => setVoice(!speechOn));
 rateSel.addEventListener('change', () => { store.set('rate', rateSel.value); });
-voiceSel.addEventListener('change', () => { store.set('voiceURI', voiceSel.value); });
+voiceSel.addEventListener('change', () => {
+  voiceChoice[lang] = voiceSel.value;
+  store.set('voice_' + lang, voiceSel.value);
+});
 
 /* ---------------- 화면 유지 (wake lock) ---------------- */
 let wl = null;
@@ -234,17 +284,28 @@ document.addEventListener('visibilitychange', () => {
 });
 
 /* ---------------- 자막 렌더링 ---------------- */
+/* 서버는 문장마다 ko(한국어 쪽)·en(영어 쪽)과 tgt 를 같이 준다.
+   큰 글씨 = 번역된 자막(tgt 언어), 작은 글씨 = 원문(반대쪽 언어). */
+function mainFields(line) {
+  const tgt = line && line.tgt === 'ko' ? 'ko' : 'en';
+  return tgt === 'ko'
+    ? { tgt: 'ko', main: (line && line.ko) || '', orig: (line && line.en) || '' }
+    : { tgt: 'en', main: (line && line.en) || '', orig: (line && line.ko) || '' };
+}
+
 function makeCard(line, isInterim) {
+  const f = mainFields(line);
   const d = document.createElement('div');
   d.className = 'card' + (isInterim ? ' interim' : '');
-  if (line.seq) d.dataset.seq = line.seq;
-  const en = document.createElement('div');
-  en.className = 'en';
-  en.textContent = line.en || '';
-  const ko = document.createElement('div');
-  ko.className = 'ko';
-  ko.textContent = line.ko || '';
-  d.appendChild(en); d.appendChild(ko);
+  d.dataset.lang = f.tgt;
+  if (line && line.seq) d.dataset.seq = line.seq;
+  const main = document.createElement('div');
+  main.className = 'maintext';
+  main.textContent = f.main;
+  const orig = document.createElement('div');
+  orig.className = 'origtext';
+  orig.textContent = f.orig;
+  d.appendChild(main); d.appendChild(orig);
   return d;
 }
 
@@ -252,19 +313,22 @@ function addLine(line) {
   if (!line || !line.seq || spokenSeqs.has(line.seq)) return;
   spokenSeqs.add(line.seq);
   empty.style.display = 'none';
+  setLang(line.tgt);                       // 자막·음성 언어 자동 전환
+  const f = mainFields(line);
   const card = makeCard(line, false);
   list.insertBefore(card, list.firstChild);
   while (list.children.length > 12) list.removeChild(list.lastChild);
-  if (speechOn) speakText(line.en || '');
+  if (speechOn) speakText(f.main, f.tgt);
 }
 
 function renderInterim(it) {
-  if (!it || !it.en) {
+  if (!it || (!it.en && !it.ko)) {
     if (interimRev !== -1) { interimBox.innerHTML = ''; interimRev = -1; }
     return;
   }
   if (it.rev === interimRev) return;   // 같은 중간 결과는 그대로 둔다
   interimRev = it.rev;
+  setLang(it.tgt);
   interimBox.innerHTML = '';
   interimBox.appendChild(makeCard(it, true));
 }
@@ -330,14 +394,15 @@ async function poll() {
 
 /* ---------------- 시작 ---------------- */
 (function init() {
+  if (store.get('lang', '') === 'ko') lang = 'ko';
+  applyLangUi();
   if (store.get('speech', '') === '1') setVoice(true);
   rateSel.value = store.get('rate', '1');
-  if (store.get('showko', '') === '1') { showKo.checked = true; document.body.classList.add('showko'); }
+  if (store.get('showko', '') === '1') { showKo.checked = true; document.body.classList.add('showorig'); }
   showKo.addEventListener('change', () => {
-    document.body.classList.toggle('showko', showKo.checked);
+    document.body.classList.toggle('showorig', showKo.checked);
     store.set('showko', showKo.checked ? '1' : '0');
   });
-  el('subline').textContent = '코이노스영생장로교회 · English subtitles · room: ' + ROOM;
   poll();
 })();
 

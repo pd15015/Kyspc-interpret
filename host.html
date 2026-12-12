@@ -67,6 +67,16 @@
   .speedrow select{flex:1;max-width:250px;padding:9px 10px;font-size:13px}
   .hintline{font-size:11.5px;color:#7f92b6;margin:6px 0 0;line-height:1.5}
 
+  /* 통역 방향 전환 */
+  .modes{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:0 0 14px;
+    background:#0e1729;border:1px solid var(--line);border-radius:14px;padding:6px}
+  .modes .modebtn{background:transparent;color:var(--dim);border-radius:10px;padding:11px 8px;
+    font-size:15px;font-weight:800;line-height:1.3;letter-spacing:.2px}
+  .modes .modebtn span{display:block;font-size:11px;font-weight:500;color:#7f92b6;margin-top:4px;letter-spacing:0}
+  .modes .modebtn.on{background:linear-gradient(135deg,#26406e,#33578f);color:#fff;
+    box-shadow:inset 0 0 0 1px #4267a3}
+  .modes .modebtn.on span{color:#c3d4f2}
+
   /* 기록 */
   .log{max-height:44vh;overflow-y:auto;display:flex;flex-direction:column;gap:8px}
   .logitem{background:var(--panel2);border-radius:12px;padding:10px 12px;border-left:3px solid var(--accent)}
@@ -135,9 +145,13 @@
       <div>
         <section class="panel">
           <h2>통역 방송</h2>
+          <div class="modes" role="group" aria-label="통역 방향">
+            <button class="modebtn on" data-mode="ko2en" aria-pressed="true">🇰🇷 한→영<span>한국어 말씀 → 영어 자막·음성</span></button>
+            <button class="modebtn" data-mode="en2ko" aria-pressed="false">🇺🇸 영→한<span>영어 말씀 → 한국어 자막·음성</span></button>
+          </div>
           <button id="startBtn" class="primary">▶ 통역 시작</button>
           <div class="statebar"><span class="pulse" id="pulse"></span><span id="stateText">대기 중 — 통역 시작을 누르세요</span></div>
-          <div id="liveKo"><span class="ph">마이크로 들리는 한국어가 여기에 표시됩니다.</span></div>
+          <div id="liveKo"><span class="ph">마이크로 들리는 말이 여기에 표시됩니다.</span></div>
           <div id="err"></div>
           <div class="speedrow">
             <span>끊어 읽기 속도</span>
@@ -184,7 +198,7 @@
 
 <!-- 전체화면 QR -->
 <div id="fsModal">
-  <div class="cap">성도 여러분, QR을 찍어 주세요<span>Scan the QR code for English interpretation</span></div>
+  <div class="cap"><span id="fsCapMain" style="font-size:1em;font-weight:800;color:#fff;margin-top:0">성도 여러분, QR을 찍어 주세요</span><span id="fsCapSub">Scan the QR code for English interpretation</span></div>
   <div id="fsQr"></div>
   <button class="close" id="fsClose">닫기</button>
 </div>
@@ -261,7 +275,7 @@ async function enterApp() {
   app.style.display = '';
   roomInput.value = ROOM;
   buildQr();
-  applySpeedUi();
+  applyModeUi();
 }
 
 $('pinBtn').addEventListener('click', async () => {
@@ -367,11 +381,11 @@ async function pump() {
       sent++;
       cSent.textContent = sent;
       cLast.textContent = new Date().toTimeString().slice(0, 5);
-      if (item.action === 'translate') addLog(item.ko, (res && res.en) || '', false);
+      if (item.action === 'translate') addLogResult(item, res);
     } else {
       failed++;
       cFail.textContent = failed;
-      if (item.action === 'translate') addLog(item.ko, '(번역 실패)', true);
+      if (item.action === 'translate') addLog(item.text, '(번역 실패)', true, item.src, item.tgt);
     }
   }
   pumping = false;
@@ -381,32 +395,94 @@ async function pump() {
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 let rec = null, wantActive = false, starting = false, restartTimer = null, tickTimer = null;
 
-/* ---- 끊어 읽기 속도 ---- */
-const SPEEDS = {
-  fast:   { pause: 700,  maxChars: 22, minChars: 4, hardChars: 30,
-            hint: '말이 0.7초 멈추면 바로 끊어 번역합니다. 22자가 넘으면 말하는 중간에도 끊어 보냅니다.' },
-  normal: { pause: 1200, maxChars: 35, minChars: 6, hardChars: 48,
-            hint: '말이 1.2초 멈추면 끊어 번역합니다. 35자가 넘으면 말하는 중간에도 끊어 보냅니다.' },
-  final:  { pause: 0,    maxChars: 0,  minChars: 0, hardChars: 0,
-            hint: '문장이 완전히 끝날 때까지 기다렸다가 한 번에 번역합니다. (지연이 깁니다)' }
+/* ---- 통역 방향 (🇰🇷 한→영 기본 / 🇺🇸 영→한) ---- */
+const MODES = {
+  ko2en: { src: 'ko', tgt: 'en', rec: 'ko-KR', name: '한→영',
+           livePh: '마이크로 들리는 한국어가 여기에 표시됩니다.',
+           manualPh: '한국어 직접 입력 (공지·광고 등)',
+           qrSub: 'Scan the QR code for English interpretation' },
+  en2ko: { src: 'en', tgt: 'ko', rec: 'en-US', name: '영→한',
+           livePh: '마이크로 들리는 영어가 여기에 표시됩니다.',
+           manualPh: '영어 직접 입력 (announcements, prayer, etc.)',
+           qrSub: 'QR을 찍으면 한국어 자막이 나옵니다 · Korean subtitles' }
 };
+let modeKey = MODES[store.get('mode', 'ko2en')] ? store.get('mode', 'ko2en') : 'ko2en';
+function MODE() { return MODES[modeKey] || MODES.ko2en; }
+function flagOf(lang) { return lang === 'ko' ? '🇰🇷' : '🇺🇸'; }
+
+/* ---- 끊어 읽기 속도 (언어별 글자 수 기준: 영어는 한국어보다 길어서 기준을 크게) ---- */
+const SPEEDS = {
+  ko: {
+    fast:   { pause: 700,  maxChars: 22, minChars: 4, minWords: 2, hardChars: 30,
+              hint: '말이 0.7초 멈추면 바로 끊어 번역합니다. 22자가 넘으면 말하는 중간에도 끊어 보냅니다.' },
+    normal: { pause: 1200, maxChars: 35, minChars: 6, minWords: 2, hardChars: 48,
+              hint: '말이 1.2초 멈추면 끊어 번역합니다. 35자가 넘으면 말하는 중간에도 끊어 보냅니다.' },
+    final:  { pause: 0,    maxChars: 0,  minChars: 0, minWords: 1, hardChars: 0,
+              hint: '문장이 완전히 끝날 때까지 기다렸다가 한 번에 번역합니다. (지연이 깁니다)' }
+  },
+  en: {
+    fast:   { pause: 700,  maxChars: 45, minChars: 8, minWords: 3, hardChars: 62,
+              hint: '영어는 말이 0.7초 멈추면 바로 끊고, 45자가 넘으면 단어 사이에서 끊어 번역합니다.' },
+    normal: { pause: 1200, maxChars: 70, minChars: 12, minWords: 3, hardChars: 95,
+              hint: '영어는 1.2초 멈추면 끊고, 70자가 넘으면 단어 사이에서 끊어 번역합니다.' },
+    final:  { pause: 0,    maxChars: 0,  minChars: 0, minWords: 1, hardChars: 0,
+              hint: '문장이 완전히 끝날 때까지 기다렸다가 한 번에 번역합니다. (지연이 깁니다)' }
+  }
+};
+const SPEED_KEYS = ['fast', 'normal', 'final'];
 const speedSel = $('speedSel'), speedHint = $('speedHint');
-let speedKey = SPEEDS[store.get('speed', 'fast')] ? store.get('speed', 'fast') : 'fast';
-function speedCfg() { return SPEEDS[speedKey] || SPEEDS.fast; }
+let speedKey = SPEED_KEYS.indexOf(store.get('speed', 'fast')) >= 0 ? store.get('speed', 'fast') : 'fast';
+function speedCfg() {
+  const tbl = SPEEDS[MODE().src] || SPEEDS.ko;
+  return tbl[speedKey] || tbl.fast;
+}
 function applySpeedUi() {
   if (speedSel) speedSel.value = speedKey;
   if (speedHint) speedHint.textContent = speedCfg().hint;
 }
 if (speedSel) speedSel.addEventListener('change', () => {
-  speedKey = SPEEDS[speedSel.value] ? speedSel.value : 'fast';
+  speedKey = SPEED_KEYS.indexOf(speedSel.value) >= 0 ? speedSel.value : 'fast';
   store.set('speed', speedKey);
   applySpeedUi();
 });
-applySpeedUi();
+
+/* ---- 방향 전환 ---- */
+function applyModeUi() {
+  const m = MODE();
+  document.querySelectorAll('.modebtn').forEach((b) => {
+    const on = b.dataset.mode === modeKey;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+  const ph = liveKo.querySelector('.ph');
+  if (ph) ph.textContent = m.livePh;
+  manualIn.placeholder = m.manualPh;
+  const sub = $('fsCapSub'); if (sub) sub.textContent = m.qrSub;
+  applySpeedUi();
+}
+
+function setMode(key) {
+  if (!MODES[key] || key === modeKey) return;
+  modeKey = key;
+  store.set('mode', key);
+  applyModeUi();
+  const m = MODE();
+  if (rec) rec.lang = m.rec;                  // 다음 시작부터 새 언어로 듣는다
+  if (wantActive) {
+    flushAll();                                // 바꾸기 전에 남은 말은 보낸다
+    setState('live', m.name + ' 모드로 전환 — 다시 연결 중…');
+    try { rec.stop(); } catch (e) {}           // onend 에서 새 언어로 자동 재시작
+  } else {
+    setState('', '대기 중 — ' + m.name + ' 방식으로 준비되었습니다');
+  }
+}
+document.querySelectorAll('.modebtn').forEach((b) => {
+  b.addEventListener('click', () => setMode(b.dataset.mode));
+});
 
 /* ---- 진행 중인 문장 상태 ---- */
 const segs = new Map();     // 크롬 결과 인덱스 → { text, sent, changedAt }
-let lastSent = { ko: '', at: 0 };
+let lastSent = { text: '', at: 0 };
 let finalWatermark = -1;    // 이미 처리한 확정 결과 인덱스 (같은 확정을 두 번 보내지 않게)
 
 function setErr(msg) { errBox.textContent = msg || ''; }
@@ -443,35 +519,39 @@ function unsentPart(cur, sent) {
 
 /* 끊어도 자연스러운 자리(어미·조사 뒤, 쉼표·마침표 뒤).
    마지막 단어는 크롬이 아직 고칠 수 있어 후보에서 뺀다.
-   '고자·지만' 처럼 뒤에 서술어가 붙어야 하는 어미는 넣지 않는다(문장이 토막 난다). */
-const CUT_END = /(다|요|죠|네|까|고|며|서|면|데)$/;
+   '고자·지만' 처럼 뒤에 서술어가 붙어야 하는 어미는 넣지 않는다(문장이 토막 난다).
+   영어는 어미가 없으니 마침표·쉼표 자리에서만 끊고, 나머지는 공백(단어) 경계를 썼다. */
+const CUT_END_KO = /(다|요|죠|네|까|고|며|서|면|데)$/;
 const CUT_PUNCT = /[.,;:!?…~"'”’)]$/;
 /* 접속어만 남는 조각은 보내지 않는다(다음 문장과 붙어야 말이 된다) */
 const CONNECTORS = { '그리고': 1, '그러나': 1, '그러면': 1, '그래서': 1, '그런데': 1, '또한': 1, '또': 1,
-  '왜냐하면': 1, '즉': 1, '하지만': 1, '그러므로': 1, '그러니까': 1, '그래': 1 };
+  '왜냐하면': 1, '즉': 1, '하지만': 1, '그러므로': 1, '그러니까': 1, '그래': 1,
+  'and': 1, 'but': 1, 'so': 1, 'or': 1, 'because': 1, 'then': 1, 'however': 1, 'therefore': 1, 'also': 1 };
 function isStub(s) {
   const w = norm(s).split(' ');
-  return w.length === 1 && !!CONNECTORS[w[0].replace(/[.,;:!?…]+$/, '')];
+  return w.length === 1 && !!CONNECTORS[w[0].replace(/[.,;:!?…]+$/, '').toLowerCase()];
 }
 function boundaryCuts(s) {
+  const ko = MODE().src === 'ko';
   const cuts = [];
   const toks = String(s || '').split(' ');
   let idx = 0;
   for (let k = 0; k < toks.length - 1; k++) {
     idx += toks[k].length;
-    if (CUT_END.test(toks[k]) || CUT_PUNCT.test(toks[k])) cuts.push(idx);
+    if (CUT_PUNCT.test(toks[k]) || (ko && CUT_END_KO.test(toks[k]))) cuts.push(idx);
     idx += 1;
   }
   return cuts;
 }
 
 /* 확정된 조각을 서버로 보낸다 */
-function sendChunk(ko) {
-  ko = norm(ko);
-  if (!ko) return false;
-  if (ko === lastSent.ko && Date.now() - lastSent.at < 2000) return false;  // 같은 조각 두 번 방지
-  lastSent = { ko: ko, at: Date.now() };
-  enqueue({ action: 'translate', ko: ko });
+function sendChunk(text) {
+  text = norm(text);
+  if (!text) return false;
+  if (text === lastSent.text && Date.now() - lastSent.at < 2000) return false;  // 같은 조각 두 번 방지
+  lastSent = { text: text, at: Date.now() };
+  const m = MODE();
+  enqueue({ action: 'translate', text: text, src: m.src, tgt: m.tgt });
   return true;
 }
 
@@ -486,17 +566,28 @@ function flushByLength(s) {
   const rest = unsentPart(s.text, s.sent);
   if (rest.length < c.maxChars) return false;
   let cut = -1;
+  const minWords = c.minWords || 2;
   const cuts = boundaryCuts(rest);
+  const fits = (pos) => rest.slice(0, pos).trim().split(' ').length >= minWords;
+  // 1) 목표 글자(maxChars: 영어 빠름 45자) 안에서 가장 뒤의 자연스러운 경계
   for (let k = 0; k < cuts.length; k++) {
-    if (cuts[k] > c.hardChars) continue;
-    if (rest.slice(0, cuts[k]).trim().split(' ').length < 2) continue;   // 한 단어짜리 토막 금지
+    if (cuts[k] > c.maxChars) continue;
+    if (!fits(cuts[k])) continue;                 // 한두 단어짜리 토막 금지
     cut = cuts[k];
+  }
+  // 2) 없으면 hardChars 한도까지 넓혀서(말이 계속 이어질 때)
+  if (cut <= 0) {
+    for (let k = 0; k < cuts.length; k++) {
+      if (cuts[k] > c.hardChars) continue;
+      if (!fits(cuts[k])) continue;
+      cut = cuts[k];
+    }
   }
   if (cut <= 0) {
     if (rest.length < c.hardChars) return false;
     const sp = rest.lastIndexOf(' ', c.hardChars);
     if (sp <= 0) return false;        // 단어를 잘라 내지 않고 기다린다
-    if (rest.slice(0, sp).trim().split(' ').length < 2) return false;
+    if (rest.slice(0, sp).trim().split(' ').length < minWords) return false;
     cut = sp;
   }
   const chunk = rest.slice(0, cut).trim();
@@ -543,7 +634,7 @@ function openInterim(results) {
 
 function buildRecognition() {
   const r = new SR();
-  r.lang = 'ko-KR';
+  r.lang = MODE().rec;
   r.continuous = true;
   r.interimResults = true;
   r.maxAlternatives = 1;
@@ -650,23 +741,35 @@ startBtn.addEventListener('click', () => {
 });
 
 /* ---------------- 기록 ---------------- */
-function addLog(ko, en, isFail) {
+function addLog(srcText, trText, isFail, src, tgt) {
   const ph = logBox.querySelector('.ph');
   if (ph) ph.remove();
   const d = document.createElement('div');
   d.className = 'logitem' + (isFail ? ' fail' : '');
-  const k = document.createElement('div'); k.className = 'ko'; k.textContent = ko || '';
-  const v = document.createElement('div'); v.className = 'en'; v.textContent = en || '';
+  const k = document.createElement('div'); k.className = 'ko';
+  k.textContent = (src ? flagOf(src) + ' ' : '') + (srcText || '');
+  const v = document.createElement('div'); v.className = 'en';
+  v.textContent = (tgt ? flagOf(tgt) + ' ' : '') + (trText || '');
   d.appendChild(k); d.appendChild(v);
   logBox.insertBefore(d, logBox.firstChild);
   while (logBox.children.length > 80) logBox.removeChild(logBox.lastChild);
 }
 
+/* 서버 응답은 src·tgt 와 ko(한국어)·en(영어) 를 같이 준다. 방향에 맞춰 원문/번역을 고른다. */
+function addLogResult(item, res) {
+  const src = (res && res.src) || item.src || 'ko';
+  const tgt = (res && res.tgt) || item.tgt || 'en';
+  const srcText = (res && res[src]) || item.text || '';
+  const trText = (res && res[tgt]) || '';
+  addLog(srcText, trText, false, src, tgt);
+}
+
 manualIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') sendBtn.click(); });
 sendBtn.addEventListener('click', () => {
-  const ko = manualIn.value.trim();
-  if (!ko) return;
-  enqueue({ action: 'translate', ko: ko });
+  const text = manualIn.value.trim();
+  if (!text) return;
+  const m = MODE();
+  enqueue({ action: 'translate', text: text, src: m.src, tgt: m.tgt });
   manualIn.value = '';
 });
 
@@ -686,6 +789,7 @@ async function keepAwake() {
 
 /* ---------------- 시작 ---------------- */
 (async function init() {
+  applyModeUi();
   if (location.protocol !== 'https:' && location.hostname !== 'localhost') {
     setErr('음성 인식은 HTTPS 주소에서만 동작합니다. https:// 주소로 열어 주세요.');
   }
