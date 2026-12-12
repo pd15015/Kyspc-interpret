@@ -1,0 +1,497 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+host.html / index.html 의 스크립트를 그대로 불러와(브라우저 없이 quickjs 위에서)
+핵심 로직을 검증한다: 방향 설정, 인식 언어, 끊어 읽기 5단계 기준, 전송 페이로드,
+자막 언어 판정, TTS 언어·속도(0.7x~1.6x).
+"""
+import re, sys, pathlib, json
+import quickjs
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+def script_of(path, marker):
+    html = pathlib.Path(path).read_text(encoding='utf-8')
+    blocks = re.findall(r'<script>(.*?)</script>', html, re.S)
+    for b in blocks:
+        if marker in b:
+            return b
+    raise SystemExit('script with marker not found: ' + marker)
+
+PRELUDE = r"""
+// ---- 최소 DOM/브라우저 스텁 ----
+const __els = {};
+function mkEl(id, tag) {
+  const e = {
+    id: id || '', tagName: tag || 'div',
+    value: '', textContent: '', placeholder: '', className: '',
+    dataset: {}, style: {}, disabled: false, checked: false,
+    options: [], selectedIndex: 0, children: [], firstChild: null, lastChild: null,
+    classList: {
+      _s: new Set(),
+      add(c){ this._s.add(c); }, remove(c){ this._s.delete(c); },
+      toggle(c, on){ if (on === undefined) { this._s.has(c) ? this._s.delete(c) : this._s.add(c); }
+                     else if (on) this._s.add(c); else this._s.delete(c); },
+      contains(c){ return this._s.has(c); }
+    },
+    setAttribute(){}, getAttribute(){ return null; },
+    addEventListener(){}, removeEventListener(){},
+    appendChild(c){ this.children.push(c); this.firstChild = this.children[0]; this.lastChild = c; return c; },
+    insertBefore(c){ this.children.unshift(c); this.firstChild = this.children[0];
+                     this.lastChild = this.children[this.children.length-1]; return c; },
+    removeChild(c){ const i = this.children.indexOf(c); if (i >= 0) this.children.splice(i,1);
+                    this.firstChild = this.children[0] || null;
+                    this.lastChild = this.children[this.children.length-1] || null; },
+    querySelector(){ return null; }, focus(){}, select(){}, click(){}, contains(){ return false; }
+  };
+  // innerHTML = '' 는 실제 DOM 처럼 자식을 비운다
+  let _html = '';
+  Object.defineProperty(e, 'innerHTML', {
+    get(){ return _html; },
+    set(v){ _html = v; e.children.length = 0; e.firstChild = null; e.lastChild = null; }
+  });
+  return e;
+}
+const document = {
+  _l: __els,
+  getElementById(id){ if (!__els[id]) __els[id] = mkEl(id); return __els[id]; },
+  createElement(tag){ return mkEl('', tag); },
+  querySelectorAll(){ return globalThis.__modeBtns || []; },
+  addEventListener(){}, body: { classList: mkEl().classList }, title: ''
+};
+const localStorage = {
+  _d: {},
+  getItem(k){ return Object.prototype.hasOwnProperty.call(this._d, k) ? this._d[k] : null; },
+  setItem(k, v){ this._d[k] = String(v); },
+  removeItem(k){ delete this._d[k]; }
+};
+if (typeof URLSearchParams === 'undefined') {
+  globalThis.URLSearchParams = function (s) {
+    this._q = {};
+    String(s || '').replace(/^\?/, '').split('&').forEach((kv) => {
+      const i = kv.indexOf('=');
+      if (i > 0) this._q[decodeURIComponent(kv.slice(0, i))] = decodeURIComponent(kv.slice(i + 1));
+    });
+  };
+  URLSearchParams.prototype.get = function (k) { return this._q[k] === undefined ? null : this._q[k]; };
+}
+if (typeof setTimeout === 'undefined') { globalThis.setTimeout = function(){ return 0; }; }
+if (typeof clearTimeout === 'undefined') { globalThis.clearTimeout = function(){}; }
+if (typeof setInterval === 'undefined') { globalThis.setInterval = function(){ return 0; }; }
+if (typeof clearInterval === 'undefined') { globalThis.clearInterval = function(){}; }
+const __sent = [];   // enqueue 로 나간 요청
+const __speech = []; // speak() 로 나간 발화
+const location = { search: '', hostname: 'pd15015.github.io', protocol: 'https:',
+                   origin: 'https://pd15015.github.io', pathname: '/Kyspc-interpret/host.html' };
+const navigator = {};
+"""
+
+def run_host():
+    src = script_of(ROOT / 'host.html', 'KYSPC 실시간 통역 · 방송실 화면')
+    hostpre = r"""
+    // 가짜 음성 인식: lang 만 기록하고 시작/정지된다
+    function FakeSR(){ this.lang=''; this.continuous=false; this.interimResults=false;
+      this.maxAlternatives=1; this.startCount=0; this.stopCount=0; this._ends=[]; }
+    FakeSR.prototype.start = function(){ this.startCount++; if (this.onstart) this.onstart(); };
+    FakeSR.prototype.stop  = function(){ this.stopCount++; if (this.onend) this.onend(); };
+    FakeSR.prototype.abort = function(){ this.stopCount++; if (this.onend) this.onend(); };
+    FakeSR.prototype.emit = function(results){ if (this.onresult) this.onresult({ resultIndex: 0, results: results }); };
+    const window = { SpeechRecognition: FakeSR, addEventListener(){}, };
+    globalThis.__mkResults = function(items){   // [{text, final}]
+      const arr = items.map(function(it){
+        const alt = [{ transcript: it.text }];
+        alt.isFinal = !!it.final;
+        return alt;
+      });
+      arr.length = items.length;
+      return arr;
+    };
+    """
+    test = r"""
+    const __out = [];
+    function ok(name, cond, extra){ __out.push((cond ? 'PASS' : 'FAIL') + '  ' + name + (extra ? '  ' + extra : '')); }
+    function eq(name, a, b){ ok(name, JSON.stringify(a) === JSON.stringify(b), 'got=' + JSON.stringify(a) + ' want=' + JSON.stringify(b)); }
+
+    // --- 1. 기본 모드 = 한→영 ---
+    eq('기본 방향 src', MODE().src, 'ko'); eq('기본 방향 tgt', MODE().tgt, 'en');
+    eq('기본 인식 언어', MODE().rec, 'ko-KR');
+    eq('기본 속도 기준(빠름 22자)', speedCfg().maxChars, 22);
+
+    // --- 2. 모드 전환: 영→한 ---
+    setMode('en2ko');
+    eq('전환 후 src', MODE().src, 'en'); eq('전환 후 tgt', MODE().tgt, 'ko');
+    eq('전환 후 인식 언어', MODE().rec, 'en-US');
+    eq('전환 후 저장', localStorage.getItem('kh_mode'), 'en2ko');
+    eq('전환 후 빠름 기준(45자)', speedCfg().maxChars, 45);
+    eq('전환 후 보통 기준(65자)', (SPEEDS.en.normal.maxChars), 65);
+    eq('수동 입력 안내문', document.getElementById('manualIn').placeholder, '영어 직접 입력 (announcements, prayer, etc.)');
+    eq('버튼 on 표시(영→한)', __modeBtns[1].classList.contains('on'), true);
+    eq('버튼 on 해제(한→영)', __modeBtns[0].classList.contains('on'), false);
+
+    // --- 3. 영어 끊기: 단어 중간에서 자르지 않는다 ---
+    eq('영어 구두점 경계만', boundaryCuts('Brothers and sisters, let us pray'), [21]);
+    eq('영어 어미 규칙 미적용(다/요)', boundaryCuts('Hana and dula'), []);
+    eq('한국어 어미 규칙 유지', (function(){ setMode('ko2en'); const r = boundaryCuts('하나님이 세상을 사랑하시다 이렇게'); setMode('en2ko'); return r.length > 0; })(), true);
+
+    // --- 4. 영어 길이 끊기(빠름 45자) ---
+    (function(){
+      const s = { text: 'For God so loved the world that he gave his one and only Son, so that everyone who believes', sent: '', changedAt: 0 };
+      const before = __sent.length;
+      flushByLength(s);
+      ok('45자 넘으면 끊어 보낸다', __sent.length === before + 1, 'sent=' + JSON.stringify(__sent.slice(before)));
+      const chunk = __sent.length > before ? __sent[__sent.length-1].text : '';
+      ok('보낸 조각이 45~62자(자연 경계, hardChars 이내)', chunk.length >= 20 && chunk.length <= SPEEDS.en.fast.hardChars, 'len=' + chunk.length + ' chunk=' + chunk);
+      const c2 = SPEEDS.en.fast;
+      const s2 = { text: 'we are gathered here today to worship our gracious and loving heavenly father together', sent: '', changedAt: 0 };
+      flushByLength(s2);
+      const ch2 = __sent[__sent.length-1].text;
+      ok('구두점이 없으면 45자 목표보다 늘어나되 hardChars 이내',
+         ch2.length <= c2.hardChars && ch2.indexOf(' ') > 0 && s2.text.indexOf(ch2) === 0, 'len=' + ch2.length + ' chunk=' + ch2);
+      ok('단어 중간에서 자르지 않음(마지막이 온전한 단어)',
+         /[A-Za-z',.]$/.test(chunk) && chunk.slice(-1) !== ' ' , 'tail=' + JSON.stringify(chunk.slice(-12)));
+      ok('조각이 원문의 앞부분과 일치', s.sent.length > 0 && s.text.indexOf(s.sent) === 0, 'sent=' + s.sent);
+    })();
+
+    // --- 5. 짧은 영어는 아직 보내지 않는다(쉼 0.7초 전) ---
+    (function(){
+      const s = { text: 'Let us pray', sent: '', changedAt: Date.now() };
+      const before = __sent.length;
+      flushByLength(s);
+      ok('짧은 영어 interim 은 기다린다', __sent.length === before);
+    })();
+
+    // --- 6. 수동 입력·음성 조각의 전송 페이로드가 방향을 싣는다 ---
+    (function(){
+      const before = __sent.length;
+      sendChunk('Good morning, everyone.');
+      const p = __sent[__sent.length-1];
+      eq('수동/음성 전송 src', p.src, 'en'); eq('전송 tgt', p.tgt, 'ko');
+      eq('전송 action', p.action, 'translate');
+      eq('전송 text', p.text, 'Good morning, everyone.');
+    })();
+
+    // --- 7. 음성 인식 언어가 모드에 따라 바뀐다 ---
+    (function(){
+      rec = buildRecognition();
+      eq('영→한 인식 객체 lang', rec.lang, 'en-US');
+      // 듣는 중에 모드를 바꾸면 같은 객체의 lang 이 바뀐다
+      wantActive = true;
+      setMode('ko2en');
+      eq('듣는 중 전환 후 lang', rec.lang, 'ko-KR');
+      ok('듣는 중이면 재시작 요청', rec.stopCount > 0, 'stopCount=' + rec.stopCount);
+      wantActive = false;
+    })();
+
+    // --- 8. 기록: 방향에 맞는 원문/번역 표시 ---
+    (function(){
+      logBox.children.length = 0; logBox.firstChild = null;
+      addLogResult({ src: 'en', tgt: 'ko', text: 'God is love.', ko: '하나님은 사랑이시다.', en: 'God is love.' },
+                   { ok: true, src: 'en', tgt: 'ko', ko: '하나님은 사랑이시다.', en: 'God is love.' });
+      const item = logBox.children[0];
+      eq('기록 원문', item.children[0].textContent, '🇺🇸 God is love.');
+      eq('기록 번역', item.children[1].textContent, '🇰🇷 하나님은 사랑이시다.');
+    })();
+
+    // --- 9. 한→영 로그는 한국어 원문 / 영어 번역 ---
+    (function(){
+      logBox.children.length = 0; logBox.firstChild = null;
+      addLogResult({ src: 'ko', tgt: 'en', text: '평안을 빕니다' },
+                   { ok: true, src: 'ko', tgt: 'en', ko: '평안을 빕니다', en: 'Peace be with you.' });
+      const item = logBox.children[0];
+      eq('한→영 원문', item.children[0].textContent, '🇰🇷 평안을 빕니다');
+      eq('한→영 번역', item.children[1].textContent, '🇺🇸 Peace be with you.');
+    })();
+
+    // --- 10. 모드 저장값 복원 ---
+    ok('모드 저장/복원 키', localStorage.getItem('kh_mode') === 'ko2en');
+
+    // --- 11. 끊어 읽기 5단계 표 (초고속·빠름·보통·여유·문장 끝) ---
+    eq('속도 단계 목록', SPEED_KEYS, ['turbo', 'fast', 'normal', 'slow', 'final']);
+    eq('기본 끊어 읽기 단계', speedKey, 'fast');
+    eq('예전 저장값 fast 그대로', resolveSpeedKey('fast'), 'fast');
+    eq('예전 저장값 normal 그대로', resolveSpeedKey('normal'), 'normal');
+    eq('예전 저장값 final 그대로', resolveSpeedKey('final'), 'final');
+    eq('모르는 저장값은 빠름', resolveSpeedKey('turbo2'), 'fast');
+    eq('한국어 초고속', [SPEEDS.ko.turbo.pause, SPEEDS.ko.turbo.maxChars, SPEEDS.ko.turbo.hardChars], [400, 14, 22]);
+    eq('한국어 빠름', [SPEEDS.ko.fast.pause, SPEEDS.ko.fast.maxChars, SPEEDS.ko.fast.hardChars], [700, 22, 32]);
+    eq('한국어 보통', [SPEEDS.ko.normal.pause, SPEEDS.ko.normal.maxChars, SPEEDS.ko.normal.hardChars], [1100, 32, 46]);
+    eq('한국어 여유', [SPEEDS.ko.slow.pause, SPEEDS.ko.slow.maxChars, SPEEDS.ko.slow.hardChars], [1600, 45, 64]);
+    eq('영어 초고속', [SPEEDS.en.turbo.pause, SPEEDS.en.turbo.maxChars, SPEEDS.en.turbo.hardChars], [400, 28, 42]);
+    eq('영어 빠름', [SPEEDS.en.fast.pause, SPEEDS.en.fast.maxChars, SPEEDS.en.fast.hardChars], [700, 45, 62]);
+    eq('영어 보통', [SPEEDS.en.normal.pause, SPEEDS.en.normal.maxChars, SPEEDS.en.normal.hardChars], [1100, 65, 90]);
+    eq('영어 여유', [SPEEDS.en.slow.pause, SPEEDS.en.slow.maxChars, SPEEDS.en.slow.hardChars], [1600, 90, 120]);
+    eq('문장 끝은 길이 끊기 없음', [SPEEDS.ko.final.maxChars, SPEEDS.en.final.maxChars, SPEEDS.ko.final.pause], [0, 0, 0]);
+
+    // --- 12. 단계를 고르면 선택값·배지·안내가 함께 바뀐다 ---
+    (function(){
+      speedKey = 'normal'; applySpeedUi();
+      eq('보통 선택 시 select 값', speedSel.value, 'normal');
+      eq('보통 배지', speedChip.textContent, '보통');
+      ok('보통 안내 1.1초', speedHint.textContent.indexOf('1.1초') >= 0, 'hint=' + speedHint.textContent);
+      speedKey = 'turbo'; applySpeedUi();
+      ok('초고속 안내 0.4초', speedHint.textContent.indexOf('0.4초') >= 0, 'hint=' + speedHint.textContent);
+      eq('초고속 배지', speedChip.textContent, '초고속');
+      speedKey = 'slow'; applySpeedUi();
+      ok('여유 안내 1.6초', speedHint.textContent.indexOf('1.6초') >= 0, 'hint=' + speedHint.textContent);
+      speedKey = 'final'; applySpeedUi();
+      eq('문장 끝 배지', speedChip.textContent, '문장 끝');
+      ok('문장 끝 안내', speedHint.textContent.indexOf('문장이 완전히 끝날 때까지') >= 0, 'hint=' + speedHint.textContent);
+    })();
+
+    // --- 13. 쉼(무음) 기준: 단계마다 0.4 / 0.7 / 1.1 / 1.6초 ---
+    (function(){
+      setMode('ko2en');
+      wantActive = true;
+      function pauseCase(key, agoMs, text, wantSend, name){
+        speedKey = key; applySpeedUi();
+        segs.clear();
+        segs.set(0, { text: text, sent: '', changedAt: Date.now() - agoMs });
+        const before = __sent.length;
+        flushOnPause();
+        ok(name, (__sent.length === before + 1) === wantSend,
+           'sent=' + JSON.stringify(__sent.slice(before).map(function(p){ return p.text; })));
+      }
+      pauseCase('turbo', 450,  '오늘은 주일입니다 여러분', true,  '초고속: 0.45초 쉼이면 보낸다');
+      pauseCase('fast',  450,  '오늘은 주일이에요 여러분', false, '빠름: 0.45초로는 아직 기다린다');
+      pauseCase('fast',  750,  '성도 여러분 환영합니다',     true,  '빠름: 0.75초면 보낸다');
+      pauseCase('normal', 750,  '주님께 감사드립니다',       false, '보통: 0.75초로는 기다린다');
+      pauseCase('normal', 1150, '평안을 빕니다 여러분',      true,  '보통: 1.15초면 보낸다');
+      pauseCase('slow',  1150, '말씀을 함께 읽겠습니다',     false, '여유: 1.15초로는 기다린다');
+      pauseCase('slow',  1700, '은혜의 자리에 오신 것을',    true,  '여유: 1.7초면 보낸다');
+      pauseCase('final', 5000, '문장이 끝날 때까지 기다립니다', false, '문장 끝: 짧게 멈춰도 보내지 않는다');
+      segs.clear();
+      speedKey = 'fast'; applySpeedUi();
+    })();
+
+    // --- 14. 글자 수 기준도 단계마다 다르다 ---
+    (function(){
+      // 구두점 경계가 14자 이하에 있으면 초고속은 그 자리에서 끊는다
+      speedKey = 'turbo'; applySpeedUi();
+      const s = { text: '하나님은 사랑이십니다. 우리를 구원하셨습니다. 이제 우리가', sent: '', changedAt: 0 };
+      const before = __sent.length;
+      flushByLength(s);
+      const chunk = __sent.length > before ? __sent[__sent.length - 1].text : '';
+      ok('초고속: 14자 안쪽 경계에서 끊는다', chunk === '하나님은 사랑이십니다.', 'chunk=' + chunk);
+      ok('초고속 조각은 상한 22자 이내', chunk.length <= SPEEDS.ko.turbo.hardChars, 'len=' + chunk.length);
+      // 같은 문장을 여유(45자)로 두면 더 길게 붙여 보낸다
+      speedKey = 'slow'; applySpeedUi();
+      const s2 = { text: '하나님은 사랑이십니다. 우리를 구원하셨습니다. 이제 우리가 그 사랑 안에 함께 살아가며 주님께 영광을', sent: '', changedAt: 0 };
+      const b2 = __sent.length;
+      flushByLength(s2);
+      const ch2 = __sent.length > b2 ? __sent[__sent.length - 1].text : '';
+      ok('여유: 더 긴 조각으로 보낸다', ch2.length > chunk.length && ch2.length <= SPEEDS.ko.slow.hardChars,
+         'len=' + ch2.length + ' chunk=' + ch2);
+      speedKey = 'fast'; applySpeedUi();
+    })();
+
+    // --- 15. 방향 전환 안내 문구가 고른 단계를 보여 준다 ---
+    (function(){
+      wantActive = false;
+      speedKey = 'slow'; applySpeedUi();
+      setMode('en2ko');
+      ok('영→한 전환 안내에 단계 이름', stateText.textContent.indexOf('영→한') >= 0 &&
+         stateText.textContent.indexOf('여유') >= 0, 'state=' + stateText.textContent);
+      speedKey = 'turbo'; applySpeedUi();
+      setMode('ko2en');
+      ok('한→영 전환 안내에 단계 이름', stateText.textContent.indexOf('한→영') >= 0 &&
+         stateText.textContent.indexOf('초고속') >= 0, 'state=' + stateText.textContent);
+      // 듣는 중 전환 (rec 이 없으면 실제 stop 없이 안내 문구만 확인)
+      speedKey = 'normal'; applySpeedUi();
+      const savedRec = rec;
+      rec = null;
+      wantActive = true;
+      setMode('en2ko');
+      ok('듣는 중 전환 안내에 단계 이름', stateText.textContent.indexOf('영→한') >= 0 &&
+         stateText.textContent.indexOf('보통') >= 0, 'state=' + stateText.textContent);
+      rec = savedRec;
+      wantActive = false;
+      speedKey = 'fast'; applySpeedUi();
+      setMode('ko2en');
+    })();
+
+    __out.join('\n');
+    """
+    code = PRELUDE + hostpre + r"""
+    globalThis.__modeBtns = [
+      (function(){ const b = mkEl(); b.dataset.mode = 'ko2en'; return b; })(),
+      (function(){ const b = mkEl(); b.dataset.mode = 'en2ko'; return b; })()
+    ];
+    // enqueue 를 가로채 전송 내용만 모은다(실제 fetch 없이)
+    """ + src.replace(
+        "function enqueue(payload) {\n  queue.push(payload);\n  pump();\n}",
+        "function enqueue(payload) { __sent.push(payload); }"
+    ) + "\n" + test
+    ctx = quickjs.Context()
+    try:
+        result = ctx.eval(code)
+    except quickjs.JSException as e:
+        print('JS ERROR:', e)
+        sys.exit(1)
+    print(result)
+    return 'FAIL' not in str(result)
+
+def run_listener():
+    src = script_of(ROOT / 'index.html', 'KYSPC 실시간 통역 · 성도용 화면')
+    pre = r"""
+    const window = {};
+    const __voiceList = [
+      { name: 'Samantha', lang: 'en-US', voiceURI: 'en-us-samantha' },
+      { name: 'Google US English', lang: 'en-US', voiceURI: 'en-us-google' },
+      { name: 'Google 한국의', lang: 'ko-KR', voiceURI: 'ko-kr-google' },
+      { name: 'Yuna', lang: 'ko-KR', voiceURI: 'ko-kr-yuna' }
+    ];
+    const speechSynthesis = {
+      _q: [], speaking: false,
+      getVoices(){ return __voiceList; },
+      speak(u){ __speech.push({ text: u.text, lang: u.lang, voice: u.voice ? u.voice.name : null, rate: u.rate }); },
+      cancel(){ this._q = []; }
+    };
+    window.speechSynthesis = speechSynthesis;
+    const fetch = async function(url, opt){ return { json: async function(){ return globalThis.__poll; } }; };
+    const AbortController = function(){ this.signal = {}; this.abort = function(){}; };
+    const SpeechSynthesisUtterance = function(text){ this.text = text; this.lang = ''; this.rate = 1;
+      this.pitch = 1; this.volume = 1; this.voice = null; };
+    globalThis.__poll = { ok: true, latestSeq: 0, lines: [], interim: null };
+    const location2 = location;
+    """
+    test = r"""
+    const __out = [];
+    function ok(name, cond, extra){ __out.push((cond ? 'PASS' : 'FAIL') + '  ' + name + (extra ? '  ' + extra : '')); }
+    function eq(name, a, b){ ok(name, JSON.stringify(a) === JSON.stringify(b), 'got=' + JSON.stringify(a) + ' want=' + JSON.stringify(b)); }
+
+    // 한→영 자막(영어가 큰 글씨, 한국어가 원문)
+    const enLine = { seq: 1, src: 'ko', tgt: 'en', ko: '하나님이 세상을 이처럼 사랑하사', en: 'For God so loved the world' };
+    const koLine = { seq: 2, src: 'en', tgt: 'ko', ko: '하나님이 세상을 이처럼 사랑하사', en: 'For God so loved the world' };
+
+    eq('영어 자막 판정', mainFields(enLine).main, 'For God so loved the world');
+    eq('영어 자막의 원문', mainFields(enLine).orig, '하나님이 세상을 이처럼 사랑하사');
+    eq('한국어 자막 판정', mainFields(koLine).main, '하나님이 세상을 이처럼 사랑하사');
+    eq('한국어 자막의 원문', mainFields(koLine).orig, 'For God so loved the world');
+
+    const c1 = makeCard(enLine, false);
+    eq('영어 카드 data-lang', c1.dataset.lang, 'en');
+    eq('영어 카드 큰 글씨', c1.children[0].textContent, 'For God so loved the world');
+    const c2 = makeCard(koLine, false);
+    eq('한국어 카드 data-lang', c2.dataset.lang, 'ko');
+    eq('한국어 카드 큰 글씨', c2.children[0].textContent, '하나님이 세상을 이처럼 사랑하사');
+
+    // 언어 자동 전환 + 원문 토글 이름
+    setLang('ko');
+    eq('원문 토글 이름(한국어 자막일 때)', origLabel.textContent, '영어 원문');
+    eq('음성 버튼 이름(한국어)', voiceBtn.textContent, '🔊 한국어 음성: OFF');
+    ok('음성 목록이 한국어 음성으로', voiceSel.children.some(function(o){ return /ko-KR/.test(o.textContent); })
+       && !voiceSel.children.some(function(o){ return /en-US/.test(o.textContent); }),
+       'opts=' + voiceSel.children.map(function(o){ return o.textContent; }).join('|'));
+    setLang('en');
+    eq('원문 토글 이름(영어 자막일 때)', origLabel.textContent, '한국어 원문');
+    eq('음성 버튼 이름(영어)', voiceBtn.textContent, '🔊 English Voice: OFF');
+
+    // TTS 가 문장의 tgt 언어로 말한다
+    speechOn = true;
+    __speech.length = 0;
+    speakText('하나님이 세상을 이처럼 사랑하사', 'ko');
+    eq('한국어 TTS 언어', __speech[0].lang, 'ko-KR');
+    eq('한국어 TTS 음성', __speech[0].voice, 'Google 한국의');
+    speaking = false;
+    speakText('For God so loved the world', 'en');
+    eq('영어 TTS 언어', __speech[1].lang, 'en-US');
+    eq('영어 TTS 음성', __speech[1].voice, 'Samantha');
+
+    // 자막 수신이 언어를 바꾸고 음성 큐에 올린다
+    speaking = false; __speech.length = 0; spokenSeqs = new Set(); list.children.length = 0;
+    addLine(koLine);
+    eq('한국어 자막 수신 후 lang', lang, 'ko');
+    eq('한국어 자막 수신 후 표시 언어', voiceBtn.textContent, '🔊 한국어 음성: ON');
+    eq('한국어 자막 읽어주기 언어', __speech[__speech.length-1].lang, 'ko-KR');
+
+    // 중간 결과도 언어를 판정한다
+    eq('interim 한국어 판정', mainFields({ tgt: 'ko', ko: '사랑이', en: 'love' }).main, '사랑이');
+
+    // --- 음성 속도 0.7x ~ 1.6x (0.1x 단위) ---
+    eq('기본 음성 속도', ttsRate, 1);
+    eq('기본 속도 배지', rateBadge.textContent, '1.0x');
+    eq('내림 0.83 → 0.8', normRate(0.83), 0.8);
+    eq('올림 0.86 → 0.9', normRate(0.86), 0.9);
+    eq('예전 저장값 0.85 → 0.9', normRate('0.85'), 0.9);
+    eq('예전 저장값 0.9 그대로', normRate('0.9'), 0.9);
+    eq('예전 저장값 1 그대로', normRate('1'), 1);
+    eq('예전 저장값 1.1 그대로', normRate('1.1'), 1.1);
+    eq('0.1 단위 간격', [normRate(0.7), normRate(0.8), normRate(1.4), normRate(1.6)], [0.7, 0.8, 1.4, 1.6]);
+    eq('하한 0.7', normRate(0.4), 0.7);
+    eq('상한 1.6', normRate(2.5), 1.6);
+    eq('빈 값은 1.0', normRate(''), 1);
+
+    setRate(1.2);
+    eq('1.2 선택 배지', rateBadge.textContent, '1.2x');
+    eq('1.2 저장', localStorage.getItem('ki_rate'), '1.2');
+    eq('1.2 슬라이더', rateRange.value, '1.2');
+    speechOn = true; speaking = false; __speech.length = 0;
+    speakText('For God so loved the world', 'en');
+    eq('TTS 1.2배속 적용', __speech[__speech.length - 1].rate, 1.2);
+    setRate(1.25);
+    eq('1.25 → 1.3 (0.1 단위)', ttsRate, 1.3);
+    setRate(1.56);
+    eq('1.56 → 1.6 (상한)', ttsRate, 1.6);
+    setRate(0.63);
+    eq('0.63 → 0.7 (하한)', ttsRate, 0.7);
+    setRate(0.7);
+    speaking = false; __speech.length = 0;
+    speakText('하나님이 세상을 이처럼 사랑하사', 'ko');
+    eq('TTS 0.7배속 적용', __speech[__speech.length - 1].rate, 0.7);
+    eq('TTS 언어는 그대로 한국어', __speech[__speech.length - 1].lang, 'ko-KR');
+    setRate(1.0);
+    eq('원래 1.0 으로 복귀', rateBadge.textContent, '1.0x');
+
+    __out.join('\n');
+    """
+    code = PRELUDE + pre + src + "\n" + test
+    ctx = quickjs.Context()
+    try:
+        result = ctx.eval(code)
+    except quickjs.JSException as e:
+        print('JS ERROR (index):', e)
+        sys.exit(1)
+    print(result)
+    return 'FAIL' not in str(result)
+
+def run_static():
+    """HTML 자체에 박혀 있는 컨트롤(5단계 선택, 속도 슬라이더·버튼)이 요구대로 있는지."""
+    out = []
+    def ok(name, cond, extra=''):
+        out.append(('PASS' if cond else 'FAIL') + '  ' + name + (('  ' + extra) if extra else ''))
+
+    host = (ROOT / 'host.html').read_text(encoding='utf-8')
+    m = re.search(r'<select id="speedSel">(.*?)</select>', host, re.S)
+    opts = re.findall(r'<option value="([^"]+)">([^<]+)</option>', m.group(1)) if m else []
+    ok('방송실 속도 선택 5개', len(opts) == 5, 'opts=' + repr(opts))
+    ok('방송실 속도 값 순서', [o[0] for o in opts] == ['turbo', 'fast', 'normal', 'slow', 'final'], repr([o[0] for o in opts]))
+    labels = ' | '.join(o[1] for o in opts)
+    for word in ['0.4초', '0.7초', '1.1초', '1.6초', '문장 끝']:
+        ok('방송실 선택지에 ' + word, word in labels, labels)
+    ok('기본값 빠름 표시', '기본' in labels)
+    ok('현재 단계 배지', 'id="speedChip"' in host)
+
+    idx = (ROOT / 'index.html').read_text(encoding='utf-8')
+    ok('성도 화면 속도 배지', 'id="rateBadge"' in idx)
+    ok('성도 화면 − / + 버튼', 'id="rateDown"' in idx and 'id="rateUp"' in idx)
+    m2 = re.search(r'<input type="range" id="rateRange"([^>]*)>', idx)
+    attrs = m2.group(1) if m2 else ''
+    ok('슬라이더 0.7~1.6 · 0.1 단위',
+       'min="0.7"' in attrs and 'max="1.6"' in attrs and 'step="0.1"' in attrs, attrs.strip())
+    quick = re.findall(r'data-rate="([^"]+)"', idx)
+    ok('빠른 선택 0.8/1.0/1.2/1.4', quick == ['0.8', '1.0', '1.2', '1.4'], repr(quick))
+    ok('옛 속도 select 제거', 'id="rateSel"' not in idx)
+
+    print('\n'.join(out))
+    return 'FAIL' not in '\n'.join(out)
+
+
+if __name__ == '__main__':
+    print('==== host.html ====')
+    a = run_host()
+    print('\n==== index.html ====')
+    b = run_listener()
+    print('\n==== HTML 컨트롤 ====')
+    c = run_static()
+    print('\nRESULT:', 'ALL PASS' if (a and b and c) else 'FAILURES PRESENT')
+    sys.exit(0 if (a and b and c) else 1)

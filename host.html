@@ -65,6 +65,8 @@
   .speedrow{display:flex;align-items:center;gap:10px;margin-top:14px;font-size:13px;color:var(--dim)}
   .speedrow>span{flex:0 0 auto;white-space:nowrap}
   .speedrow select{flex:1;max-width:250px;padding:9px 10px;font-size:13px}
+  .speedchip{flex:0 0 auto;background:#1d2a49;border:1px solid var(--line);color:#cfe0ff;border-radius:999px;
+    padding:4px 11px;font-size:12px;font-weight:800;letter-spacing:.2px;white-space:nowrap}
   .hintline{font-size:11.5px;color:#7f92b6;margin:6px 0 0;line-height:1.5}
 
   /* 통역 방향 전환 */
@@ -156,10 +158,13 @@
           <div class="speedrow">
             <span>끊어 읽기 속도</span>
             <select id="speedSel">
-              <option value="fast">빠름 · 0.7초 쉼</option>
-              <option value="normal">보통 · 1.2초 쉼</option>
-              <option value="final">문장 끝</option>
+              <option value="turbo">① 초고속 · 0.4초 쉼</option>
+              <option value="fast">② 빠름 · 0.7초 쉼 (기본)</option>
+              <option value="normal">③ 보통 · 1.1초 쉼</option>
+              <option value="slow">④ 여유 · 1.6초 쉼</option>
+              <option value="final">⑤ 문장 끝</option>
             </select>
+            <span class="speedchip" id="speedChip">빠름</span>
           </div>
           <p class="hintline" id="speedHint"></p>
           <div class="manual">
@@ -413,37 +418,51 @@ function flagOf(lang) { return lang === 'ko' ? '🇰🇷' : '🇺🇸'; }
 /* ---- 끊어 읽기 속도 (언어별 글자 수 기준: 영어는 한국어보다 길어서 기준을 크게) ---- */
 const SPEEDS = {
   ko: {
-    fast:   { pause: 700,  maxChars: 22, minChars: 4, minWords: 2, hardChars: 30,
-              hint: '말이 0.7초 멈추면 바로 끊어 번역합니다. 22자가 넘으면 말하는 중간에도 끊어 보냅니다.' },
-    normal: { pause: 1200, maxChars: 35, minChars: 6, minWords: 2, hardChars: 48,
-              hint: '말이 1.2초 멈추면 끊어 번역합니다. 35자가 넘으면 말하는 중간에도 끊어 보냅니다.' },
-    final:  { pause: 0,    maxChars: 0,  minChars: 0, minWords: 1, hardChars: 0,
-              hint: '문장이 완전히 끝날 때까지 기다렸다가 한 번에 번역합니다. (지연이 깁니다)' }
+    turbo:  { pause: 400,  maxChars: 14, minChars: 3, minWords: 2, hardChars: 22, label: '초고속',
+              hint: '초고속 — 말이 0.4초만 멈춰도 바로 끊어 번역합니다. 14자가 넘으면 말하는 중간에도 끊어 보냅니다.' },
+    fast:   { pause: 700,  maxChars: 22, minChars: 4, minWords: 2, hardChars: 32, label: '빠름',
+              hint: '빠름 — 말이 0.7초 멈추면 바로 끊어 번역합니다. 22자가 넘으면 말하는 중간에도 끊어 보냅니다.' },
+    normal: { pause: 1100, maxChars: 32, minChars: 6, minWords: 2, hardChars: 46, label: '보통',
+              hint: '보통 — 말이 1.1초 멈추면 끊어 번역합니다. 32자가 넘으면 말하는 중간에도 끊어 보냅니다.' },
+    slow:   { pause: 1600, maxChars: 45, minChars: 8, minWords: 2, hardChars: 64, label: '여유',
+              hint: '여유 — 말이 1.6초 멈출 때까지 기다렸다가 끊습니다. 45자가 넘으면 말하는 중간에도 끊어 보냅니다.' },
+    final:  { pause: 0,    maxChars: 0,  minChars: 0, minWords: 1, hardChars: 0,  label: '문장 끝',
+              hint: '문장 끝 — 문장이 완전히 끝날 때까지 기다렸다가 한 번에 번역합니다. (지연이 깁니다)' }
   },
   en: {
-    fast:   { pause: 700,  maxChars: 45, minChars: 8, minWords: 3, hardChars: 62,
-              hint: '영어는 말이 0.7초 멈추면 바로 끊고, 45자가 넘으면 단어 사이에서 끊어 번역합니다.' },
-    normal: { pause: 1200, maxChars: 70, minChars: 12, minWords: 3, hardChars: 95,
-              hint: '영어는 1.2초 멈추면 끊고, 70자가 넘으면 단어 사이에서 끊어 번역합니다.' },
-    final:  { pause: 0,    maxChars: 0,  minChars: 0, minWords: 1, hardChars: 0,
-              hint: '문장이 완전히 끝날 때까지 기다렸다가 한 번에 번역합니다. (지연이 깁니다)' }
+    turbo:  { pause: 400,  maxChars: 28, minChars: 5, minWords: 2, hardChars: 42, label: '초고속',
+              hint: '영어 초고속 — 0.4초만 멈춰도 바로 끊고, 28자가 넘으면 단어 사이에서 끊어 번역합니다.' },
+    fast:   { pause: 700,  maxChars: 45, minChars: 8, minWords: 3, hardChars: 62, label: '빠름',
+              hint: '영어 빠름 — 0.7초 멈추면 바로 끊고, 45자가 넘으면 단어 사이에서 끊어 번역합니다.' },
+    normal: { pause: 1100, maxChars: 65, minChars: 12, minWords: 3, hardChars: 90, label: '보통',
+              hint: '영어 보통 — 1.1초 멈추면 끊고, 65자가 넘으면 단어 사이에서 끊어 번역합니다.' },
+    slow:   { pause: 1600, maxChars: 90, minChars: 14, minWords: 3, hardChars: 120, label: '여유',
+              hint: '영어 여유 — 1.6초 멈출 때까지 기다렸다가 끊고, 90자가 넘으면 단어 사이에서 끊어 번역합니다.' },
+    final:  { pause: 0,    maxChars: 0,  minChars: 0, minWords: 1, hardChars: 0,  label: '문장 끝',
+              hint: '문장 끝 — 문장이 완전히 끝날 때까지 기다렸다가 한 번에 번역합니다. (지연이 깁니다)' }
   }
 };
-const SPEED_KEYS = ['fast', 'normal', 'final'];
-const speedSel = $('speedSel'), speedHint = $('speedHint');
-let speedKey = SPEED_KEYS.indexOf(store.get('speed', 'fast')) >= 0 ? store.get('speed', 'fast') : 'fast';
+/* 5단계: 초고속 → 빠름(기본) → 보통 → 여유 → 문장 끝.
+   예전 저장값('fast'/'normal'/'final')은 그대로 같은 단계로 읽는다. */
+const SPEED_KEYS = ['turbo', 'fast', 'normal', 'slow', 'final'];
+function resolveSpeedKey(v) { return SPEED_KEYS.indexOf(v) >= 0 ? v : 'fast'; }
+const speedSel = $('speedSel'), speedHint = $('speedHint'), speedChip = $('speedChip');
+let speedKey = resolveSpeedKey(store.get('speed', 'fast'));
 function speedCfg() {
   const tbl = SPEEDS[MODE().src] || SPEEDS.ko;
   return tbl[speedKey] || tbl.fast;
 }
+function speedLabel() { return speedCfg().label || '빠름'; }
 function applySpeedUi() {
   if (speedSel) speedSel.value = speedKey;
   if (speedHint) speedHint.textContent = speedCfg().hint;
+  if (speedChip) speedChip.textContent = speedLabel();
 }
 if (speedSel) speedSel.addEventListener('change', () => {
-  speedKey = SPEED_KEYS.indexOf(speedSel.value) >= 0 ? speedSel.value : 'fast';
+  speedKey = resolveSpeedKey(speedSel.value);
   store.set('speed', speedKey);
   applySpeedUi();
+  if (wantActive) setState('live', '듣는 중 · 끊어 읽기 ' + speedLabel() + ' — 말씀을 인식하고 있습니다');
 });
 
 /* ---- 방향 전환 ---- */
@@ -470,10 +489,10 @@ function setMode(key) {
   if (rec) rec.lang = m.rec;                  // 다음 시작부터 새 언어로 듣는다
   if (wantActive) {
     flushAll();                                // 바꾸기 전에 남은 말은 보낸다
-    setState('live', m.name + ' 모드로 전환 — 다시 연결 중…');
+    setState('live', m.name + ' 모드로 전환 · 끊어 읽기 ' + speedLabel() + ' — 다시 연결 중…');
     try { rec.stop(); } catch (e) {}           // onend 에서 새 언어로 자동 재시작
   } else {
-    setState('', '대기 중 — ' + m.name + ' 방식으로 준비되었습니다');
+    setState('', '대기 중 — ' + m.name + ' · 끊어 읽기 ' + speedLabel() + ' 기준으로 준비되었습니다');
   }
 }
 document.querySelectorAll('.modebtn').forEach((b) => {
@@ -643,7 +662,7 @@ function buildRecognition() {
     starting = false;
     segs.clear();
     finalWatermark = -1;
-    setState('live', '듣는 중 — 말씀을 인식하고 있습니다');
+    setState('live', '듣는 중 · 끊어 읽기 ' + speedLabel() + ' — 말씀을 인식하고 있습니다');
     setErr('');
   };
 

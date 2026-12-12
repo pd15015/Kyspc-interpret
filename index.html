@@ -29,8 +29,22 @@
     box-shadow:inset 0 0 0 1px var(--line);transition:.15s}
   #voiceBtn.on{background:linear-gradient(135deg,#1f7a55,#2fbd83);color:#03130c;box-shadow:0 6px 18px rgba(47,189,131,.28)}
   #voiceBtn:active{transform:scale(.985)}
-  .voiceopts{display:flex;gap:8px;margin-top:8px}
+  .voiceopts{display:flex;gap:8px;margin-top:8px;align-items:flex-start}
   .voiceopts label{flex:1;font-size:11px;color:var(--dim);display:flex;flex-direction:column;gap:3px}
+  .ratebox{flex:1.25;display:flex;flex-direction:column;gap:4px;min-width:0}
+  .voicecap{font-size:11px;color:var(--dim)}
+  .raterow{display:flex;align-items:center;gap:6px}
+  .ratebtn{width:36px;height:34px;flex:0 0 auto;border:1px solid var(--line);background:var(--card2);color:var(--txt);
+    border-radius:10px;font-size:19px;font-weight:800;line-height:1;display:flex;align-items:center;
+    justify-content:center;padding:0;transition:.12s}
+  .ratebtn:active{transform:scale(.93)}
+  .ratebadge{flex:1;text-align:center;background:var(--card2);border:1px solid var(--line);border-radius:10px;
+    padding:7px 4px;font-size:14px;font-weight:800;color:#dbe7ff;letter-spacing:.4px;font-variant-numeric:tabular-nums}
+  #rateRange{width:100%;margin:5px 0 0;height:18px;accent-color:var(--ok)}
+  .quickrates{display:flex;gap:6px;margin-top:8px}
+  .quickrates button{flex:1;background:var(--card);border:1px solid var(--line);color:var(--dim);
+    border-radius:10px;padding:7px 0;font-size:12px;font-weight:700;transition:.12s}
+  .quickrates button.on{background:linear-gradient(135deg,#1f7a55,#2fbd83);color:#03130c;border-color:transparent}
   select{width:100%;background:var(--card);color:var(--txt);border:1px solid var(--line);border-radius:10px;padding:8px;font-size:13px}
 
   main{flex:1;overflow-y:auto;padding:6px 14px 90px;display:flex;flex-direction:column;gap:10px}
@@ -72,17 +86,24 @@
 <div class="voicewrap">
   <button id="voiceBtn" aria-pressed="false">🔊 English Voice: OFF</button>
   <div class="voiceopts">
-    <label>Speed
-      <select id="rateSel">
-        <option value="0.85">0.85x</option>
-        <option value="0.9">0.9x</option>
-        <option value="1" selected>1.0x</option>
-        <option value="1.1">1.1x</option>
-      </select>
-    </label>
+    <div class="ratebox">
+      <div class="voicecap">Speed · 음성 속도</div>
+      <div class="raterow">
+        <button type="button" id="rateDown" class="ratebtn" aria-label="음성 속도 느리게">−</button>
+        <span id="rateBadge" class="ratebadge" aria-live="polite">1.0x</span>
+        <button type="button" id="rateUp" class="ratebtn" aria-label="음성 속도 빠르게">+</button>
+      </div>
+      <input type="range" id="rateRange" min="0.7" max="1.6" step="0.1" value="1" aria-label="음성 속도 0.7배 에서 1.6배">
+    </div>
     <label>Voice
       <select id="voiceSel"><option value="">자동 (Auto)</option></select>
     </label>
+  </div>
+  <div class="quickrates" id="rateQuick">
+    <button type="button" data-rate="0.8">0.8x</button>
+    <button type="button" data-rate="1.0">1.0x</button>
+    <button type="button" data-rate="1.2">1.2x</button>
+    <button type="button" data-rate="1.4">1.4x</button>
   </div>
 </div>
 
@@ -110,8 +131,10 @@ const ROOM = (new URLSearchParams(location.search).get('room') || 'main').replac
 
 const el = (id) => document.getElementById(id);
 const dot = el('dot'), net = el('net'), list = el('list'), empty = el('empty'),
-      interimBox = el('interimBox'), voiceBtn = el('voiceBtn'), rateSel = el('rateSel'),
-      voiceSel = el('voiceSel'), showKo = el('showKo'), toast = el('toast'), origLabel = el('origLabel');
+      interimBox = el('interimBox'), voiceBtn = el('voiceBtn'),
+      voiceSel = el('voiceSel'), showKo = el('showKo'), toast = el('toast'), origLabel = el('origLabel'),
+      rateBadge = el('rateBadge'), rateRange = el('rateRange'),
+      rateDown = el('rateDown'), rateUp = el('rateUp'), rateQuick = el('rateQuick');
 
 let since = 0;                 // 마지막으로 받은 seq
 let interimRev = -1;           // 마지막으로 표시한 interim rev
@@ -135,6 +158,53 @@ function say(msg) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => toast.classList.remove('show'), 2200);
 }
+
+/* ---------------- 음성 속도 (0.7x ~ 1.6x · 0.1x 단위) ----------------
+   슬라이더와 − / + 버튼, 빠른 선택(0.8 / 1.0 / 1.2 / 1.4)이 모두 같은 값을 쓴다.
+   고른 값은 이 폰에 기억되고, 예전 저장값(0.85 / 0.9 / 1 / 1.1)도 0.1 단위로 맞춰 읽는다. */
+const RATE_MIN = 0.7, RATE_MAX = 1.6, RATE_STEP = 0.1;
+function normRate(v) {
+  let n = Number(v);
+  if (!isFinite(n) || n <= 0) return 1;
+  n = Math.round(n * 10) / 10;                 // 0.1 단위로 맞춘다 (0.85 → 0.9)
+  if (n < RATE_MIN) n = RATE_MIN;
+  if (n > RATE_MAX) n = RATE_MAX;
+  return Math.round(n * 10) / 10;
+}
+let ttsRate = normRate(store.get('rate', '1'));
+function rateText(v) { return (v || ttsRate).toFixed(1) + 'x'; }
+function renderRateUi() {
+  if (rateBadge) rateBadge.textContent = rateText();
+  if (rateRange) rateRange.value = String(ttsRate);
+  const btns = (rateQuick && rateQuick.children) ? rateQuick.children : [];
+  for (let i = 0; i < btns.length; i++) {
+    const b = btns[i];
+    if (!b || !b.dataset || b.dataset.rate === undefined) continue;
+    const on = Math.abs(Number(b.dataset.rate) - ttsRate) < 0.001;
+    if (b.classList) b.classList.toggle('on', on);
+  }
+}
+function setRate(v, save, quiet) {
+  ttsRate = normRate(v);
+  if (save !== false) store.set('rate', ttsRate.toFixed(1));
+  renderRateUi();
+  if (!quiet) say('음성 속도 ' + rateText() + (speechOn ? ' — 다음 문장부터' : ''));
+  return ttsRate;
+}
+if (rateDown) rateDown.addEventListener('click', () => setRate(ttsRate - RATE_STEP, true));
+if (rateUp) rateUp.addEventListener('click', () => setRate(ttsRate + RATE_STEP, true));
+if (rateRange) {
+  rateRange.addEventListener('input', () => setRate(rateRange.value, false, true));
+  rateRange.addEventListener('change', () => setRate(rateRange.value, true));
+}
+if (rateQuick) {
+  for (let i = 0; i < rateQuick.children.length; i++) {
+    const b = rateQuick.children[i];
+    if (!b || !b.dataset || b.dataset.rate === undefined) continue;
+    b.addEventListener('click', () => setRate(b.dataset.rate, true));
+  }
+}
+renderRateUi();
 
 /* ---------------- 음성(읽어주기) ---------------- */
 const synth = window.speechSynthesis || null;
@@ -191,7 +261,7 @@ function pumpSpeech() {
   const u = new SpeechSynthesisUtterance(text);
   const v = pickVoice(lg);
   if (v) { u.voice = v; u.lang = v.lang; } else { u.lang = lg === 'ko' ? 'ko-KR' : 'en-US'; }
-  u.rate = parseFloat(rateSel.value) || 1;
+  u.rate = ttsRate;
   u.pitch = 1;
   const done = () => { speaking = false; setTimeout(pumpSpeech, 60); };
   u.onend = done;
@@ -245,7 +315,7 @@ function setVoice(on) {
     // iOS Safari / Android Chrome: 이 탭(사용자 손가락) 안에서 첫 speak 가 있어야 잠금이 풀린다.
     try {
       const warm = new SpeechSynthesisUtterance(lang === 'ko' ? '한국어 통역 음성입니다.' : 'English interpretation is on.');
-      warm.volume = 1; warm.rate = 1;
+      warm.volume = 1; warm.rate = ttsRate;
       const v = pickVoice(lang);
       if (v) { warm.voice = v; warm.lang = v.lang; } else { warm.lang = lang === 'ko' ? 'ko-KR' : 'en-US'; }
       synth.speak(warm);
@@ -266,7 +336,6 @@ if (synth) {
 }
 
 voiceBtn.addEventListener('click', () => setVoice(!speechOn));
-rateSel.addEventListener('change', () => { store.set('rate', rateSel.value); });
 voiceSel.addEventListener('change', () => {
   voiceChoice[lang] = voiceSel.value;
   store.set('voice_' + lang, voiceSel.value);
@@ -397,7 +466,7 @@ async function poll() {
   if (store.get('lang', '') === 'ko') lang = 'ko';
   applyLangUi();
   if (store.get('speech', '') === '1') setVoice(true);
-  rateSel.value = store.get('rate', '1');
+  renderRateUi();
   if (store.get('showko', '') === '1') { showKo.checked = true; document.body.classList.add('showorig'); }
   showKo.addEventListener('change', () => {
     document.body.classList.toggle('showorig', showKo.checked);
