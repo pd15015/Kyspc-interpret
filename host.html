@@ -16,13 +16,14 @@
     min-height:100dvh}
   header{display:flex;align-items:center;gap:12px;padding:14px 20px;border-bottom:1px solid var(--line);background:#0e1729;position:sticky;top:0;z-index:10}
   header h1{font-size:17px;margin:0;font-weight:800;letter-spacing:.2px}
+  header .brand-logo{display:block;height:32px;width:auto;max-width:100%;flex:0 0 auto}
   header .who{margin-left:auto;font-size:12px;color:var(--dim)}
   header .engine{font-size:12px;font-weight:800;border-radius:999px;padding:5px 12px;white-space:nowrap;
     border:1px solid var(--line);background:#1d2a49;color:var(--dim);margin-left:8px}
   header .engine.openai{background:#17382c;border-color:#2a6b50;color:#8af0c4}
   header .engine.google{background:#1d2a49;border-color:var(--line);color:#cfe0ff}
   header .engine.off{background:#3a2230;border-color:#5a3040;color:#ffb3c4}
-  @media (max-width:640px){header{flex-wrap:wrap;row-gap:6px}header .who{font-size:11px}header .engine{font-size:11px;padding:4px 9px}}
+  @media (max-width:640px){header{flex-wrap:wrap;row-gap:6px}header .brand-logo{height:26px}header .who{font-size:11px}header .engine{font-size:11px;padding:4px 9px}}
   .wrap{padding:18px 20px 60px;max-width:1400px;margin:0 auto}
   .grid{display:grid;grid-template-columns:340px 1fr;gap:18px;align-items:start}
   @media (max-width:900px){.grid{grid-template-columns:1fr}}
@@ -133,7 +134,8 @@
 <body>
 
 <header>
-  <h1>🎙️ KYSPC 실시간 통역 · 방송실</h1>
+  <img class="brand-logo" src="assets/kyspc-logo.png" alt="코이노스영생장로교회 KYSPC" width="644" height="163">
+  <h1>KYSPC 실시간 통역 · 방송실</h1>
   <span class="who" id="whoLine">pd@kychurch.com · Google Speech + Translate</span>
   <span class="engine" id="engineBadge" title="번역 엔진 확인 중">번역 엔진 확인 중…</span>
 </header>

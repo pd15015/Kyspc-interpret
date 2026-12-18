@@ -22,6 +22,8 @@
   .dot.err{background:var(--warn)}
   h1{font-size:16px;margin:0;font-weight:700;letter-spacing:.2px}
   .sub{font-size:12px;color:var(--dim);margin-left:17px}
+  .brand-logo{display:block;height:30px;width:auto;max-width:100%;align-self:flex-start;margin-bottom:4px}
+  @media (max-width:420px){.brand-logo{height:26px}}
 
   .voicewrap{padding:0 16px 10px}
   #voiceBtn{width:100%;border:0;border-radius:16px;padding:16px 14px;font-size:18px;font-weight:800;
@@ -79,6 +81,7 @@
 </head>
 <body>
 <header>
+  <img class="brand-logo" src="assets/kyspc-logo.png" alt="코이노스영생장로교회 KYSPC" width="644" height="163">
   <div class="brand"><span class="dot" id="dot"></span><h1>KYSPC Live Interpretation</h1></div>
   <div class="sub" id="subline">코이노스영생장로교회 · Live interpretation</div>
 </header>
