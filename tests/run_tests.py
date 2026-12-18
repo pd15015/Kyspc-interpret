@@ -309,6 +309,32 @@ def run_host():
       setMode('ko2en');
     })();
 
+    // --- 16. 오늘 설교 용어: 저장·파싱·전송 페이로드 ---
+    (function(){
+      setMode('ko2en');
+      const inp = document.getElementById('glossInput');
+      inp.value = '딤낫 세라=Timnath-serah\n길갈=Gilgal\n# 메모\n형식없음';
+      store.set('glossary', inp.value);
+      refreshGlossaryUi();
+      ok('용어 개수 배지', document.getElementById('glossCount').textContent.indexOf('2') === 0,
+         'text=' + document.getElementById('glossCount').textContent);
+      ok('형식 오류 안내', document.getElementById('glossStatus').textContent.indexOf('형식 확인 1줄') >= 0,
+         document.getElementById('glossStatus').textContent);
+      sendChunk('딤낫 세라에서 길갈로 갑니다');
+      const p = __sent[__sent.length-1];
+      ok('한→영 전송에 glossary 포함', Array.isArray(p.glossary) && p.glossary.length === 2, JSON.stringify(p.glossary));
+      eq('glossary 항목', p.glossary[0], { ko: '딤낫 세라', en: 'Timnath-serah' });
+      setMode('en2ko');
+      sendChunk('Let us go to Gilgal.');
+      const q = __sent[__sent.length-1];
+      ok('영→한 전송에는 glossary 없음', q.glossary === undefined, JSON.stringify(q.glossary));
+      setMode('ko2en');
+      inp.value = '';
+      store.set('glossary', '');
+      refreshGlossaryUi();
+      eq('비었을 때 배지 0개', document.getElementById('glossCount').textContent, '0개');
+    })();
+
     __out.join('\n');
     """
     code = PRELUDE + hostpre + r"""
@@ -470,6 +496,10 @@ def run_static():
         ok('방송실 선택지에 ' + word, word in labels, labels)
     ok('기본값 빠름 표시', '기본' in labels)
     ok('현재 단계 배지', 'id="speedChip"' in host)
+    ok('방송실 오늘 설교 용어 패널', 'id="glossPanel"' in host and 'id="glossInput"' in host and 'id="glossCount"' in host)
+    ok('용어 패널은 접이식 details', re.search(r'<details[^>]*id="glossPanel"', host) is not None)
+    ok('용어 예시 안내', '딤낫 세라=Timnath-serah' in host and '길갈=Gilgal' in host)
+    ok('용어 지우기 버튼', 'id="glossClear"' in host)
 
     idx = (ROOT / 'index.html').read_text(encoding='utf-8')
     ok('성도 화면 속도 배지', 'id="rateBadge"' in idx)

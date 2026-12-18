@@ -16,6 +16,7 @@
 |---|---|---|
 | 음성 인식 | 방송실 PC의 크롬 브라우저 (Google Web Speech) | 무료 |
 | 번역 | Google Apps Script `LanguageApp.translate` (한↔영) | 무료 |
+| 설교·성경 용어 보정 | 내장 용어집 + 방송실 ‘오늘 설교 용어’ (용어 보호·후보정) | 무료 |
 | 자막 전달 | Apps Script `CacheService` + 1.2초 폴링 | 무료 |
 | 화면 배포 | GitHub Pages (이 저장소) | 무료 |
 
@@ -58,6 +59,19 @@
 
 성도 폰에서 **Speed · 음성 속도**를 **0.7x ~ 1.6x** 사이에서 0.1x 단위로 맞춥니다. 슬라이더, `−` / `+` 버튼, 빠른 선택 **0.8x / 1.0x / 1.2x / 1.4x** 가 모두 같은 값을 쓰고, 버튼 위 배지에 지금 배속이 보입니다. 고른 값은 그 폰에 기억됩니다.
 
+## 설교·성경 용어 보정 (ko → en)
+
+`LanguageApp.translate` 가 설교 용어를 엉뚱하게 옮기는 것(예: `성화` → “sacred fire”, `구속` → “arrest”)을 막기 위해, 번역하기 전에 용어를 영어 표기로 바꿔 넣고 번역한 뒤 문장을 다듬습니다. **추가 비용은 없습니다(무료).**
+
+- **내장 용어집**: 구속→redemption, 성화→sanctification, 칭의→justification, 언약→covenant, 은혜→grace, 성령/성령님→the Holy Spirit, 십자가→the cross, 부활→resurrection, 복음→the Gospel, 회개→repentance, 대속→atonement, 코이노스→Koinos, 영생장로교회→Young Saeng Korean Presbyterian Church, 직분(목사님→Pastor, 장로님→Elder, 권사님→Senior Deaconess, 집사님→Deacon, 성도님→the congregation), 성경 66권 권명·주요 인명·지명, 예배·교리 용어, 할렐루야/아멘/예수님/하나님/여호와 등.
+- **STT 변형 보정**: `할렐 루야`→`할렐루야`, `예수 님`→`예수님`, `하나 님`→`하나님`, `하느님`→`하나님`, `성령 님`→`성령님`, `여 호와`→`여호와`, `빌리몬서`→`빌레몬서`, `데살로니가 후서`→`데살로니가후서` 등 흔히 틀리는 띄어쓰기·발음 변형을 바로잡습니다.
+- **동작 방식**: 용어를 영어 표기로 미리 치환해 넣으면 `LanguageApp` 이 한국어 조사·어순을 살려 자연스러운 영어 문장으로 번역합니다(예: `오늘은 구속과 성화의 은혜를 나눕니다` → `오늘은 redemption과 sanctification의 grace를 나눕니다` → “Today, we share the grace of redemption and sanctification”). `1 Thessalonians` 처럼 **숫자로 시작하는 표기**는 번역기가 숫자를 떼어 놓지 않도록 토큰(`QXZ0QXZ`)으로 보호했다가 번역 뒤 되돌립니다. 마지막에 문장 첫 글자 대문자·관사 중복·복수형을 후보정합니다.
+- **잘못된 보호 방지**: `은혜로운`·`성경적인`·`말씀하십니다`·`사랑합니다`·`교회당`처럼 다른 낱말이 되는 꼴은 보호하지 않고 원래 번역에 맡깁니다. `누가`(의문사)·`아가`(아기)·`유다 지파`처럼 다른 뜻과 겹치는 말은 용어로 넣지 않았습니다. `요한복음 3장 16절`처럼 **장·절 참조**는 원래 번역이 자연스러워 그대로 둡니다(장 뒤 일반 용어는 계속 보정). `성도님 여러분` 호격도 원래 번역(`Dear saints…`)에 맡깁니다.
+- **오늘 설교 용어(방송실 입력)**: `host.html` 의 **📖 오늘 설교 용어** 접이식 패널에 한 줄에 하나씩 `한국어=English` 로 적습니다. 예: `딤낫 세라=Timnath-serah`, `길갈=Gilgal`. 입력값은 그 PC의 `localStorage`(`kh_glossary`)에 자동 저장되고, 한→영 요청마다 `glossary` 배열로 서버에 함께 보내집니다.
+  - 구분자는 `=`, `->`, `→`, 탭을 받고 `#` 으로 시작하는 줄은 주석입니다. 최대 200개, 한국어 40자·영어 120자 이내.
+  - 같은 한국어 항목은 **내장 용어보다 오늘의 용어가 우선**합니다(예: `성화=holiness`).
+  - 패널의 배지에 적용 중인 개수가 보이고, 형식이 맞지 않는 줄이 있으면 ‘형식 확인 N줄’ 안내가 뜹니다.
+
 ## 설정
 
 - **PIN 바꾸기**: Apps Script 프로젝트(`KYSPC 실시간 통역`)의 `Code.gs`에서 `changePin('새번호')`를 실행한 뒤, `host.html`의 PIN 입력창에 새 번호를 넣습니다. (스크립트 속성 `HOST_PIN`에 저장됩니다)
@@ -68,11 +82,12 @@
 
 ## 서버 API (`Code.gs`)
 
-- `GET  ?api=ping` → `{ ok, version, pairs: ['ko>en','en>ko'] }`
+- `GET  ?api=ping` → `{ ok, version, pairs: ['ko>en','en>ko'], glossaryTerms }`
 - `GET  ?api=poll&room=main&since=12` → `{ ok, latestSeq, lines, interim }` — 문장마다 `src`·`tgt`·`ko`·`en`
-- `POST { action:'translate', pin, room, src, tgt, text }` → `{ ok, seq, src, tgt, ko, en }`
+- `POST { action:'translate', pin, room, src, tgt, text, glossary? }` → `{ ok, seq, src, tgt, ko, en, glossaryHits }`
 - `POST { action:'interim' | 'clear' | 'verify', pin, room }`
 - `text` 대신 예전처럼 `ko` 필드로 보내면 한→영입니다. `ko` 칸에는 항상 한국어, `en` 칸에는 항상 영어가 들어갑니다.
+- `glossary` 는 선택이며, `[{ko, en}]` 배열이나 `"한국어=English"` 줄 문자열을 받습니다(방송실 화면은 배열로 보냄). 한→영 번역에만 적용됩니다.
 
 ## 참고
 

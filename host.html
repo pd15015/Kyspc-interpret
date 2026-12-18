@@ -29,8 +29,9 @@
   button.primary{background:linear-gradient(135deg,#1f7a55,#2fbd83);color:#03130c;font-size:17px;padding:16px 20px;width:100%}
   button.danger{background:#3a2230;color:#ffb3c4}
   button.ghost{background:#1a2540;border:1px solid var(--line)}
-  input,select{font-family:inherit;background:#0e1729;color:var(--txt);border:1px solid var(--line);
+  input,select,textarea{font-family:inherit;background:#0e1729;color:var(--txt);border:1px solid var(--line);
     border-radius:10px;padding:10px 12px;font-size:14px;width:100%}
+  textarea{font-size:13px;line-height:1.55;min-height:96px;resize:vertical}
   label.chk{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--dim);margin:10px 0}
   label.chk input{width:auto}
 
@@ -78,6 +79,25 @@
   .modes .modebtn.on{background:linear-gradient(135deg,#26406e,#33578f);color:#fff;
     box-shadow:inset 0 0 0 1px #4267a3}
   .modes .modebtn.on span{color:#c3d4f2}
+
+  /* 오늘 설교 용어 (접이식 패널) */
+  details.gloss{padding:0}
+  details.gloss summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:10px;
+    padding:16px 18px;font-size:14px;font-weight:700;color:var(--dim);letter-spacing:.4px}
+  details.gloss summary::-webkit-details-marker{display:none}
+  details.gloss summary::before{content:'▸';color:var(--accent);font-size:13px;transition:transform .15s}
+  details.gloss[open] summary::before{transform:rotate(90deg)}
+  details.gloss summary .gcount{margin-left:auto;background:#1d2a49;border:1px solid var(--line);color:#cfe0ff;
+    border-radius:999px;padding:3px 10px;font-size:11.5px;font-weight:800;letter-spacing:.2px;white-space:nowrap}
+  details.gloss summary .gcount.has{background:#17382c;border-color:#2a6b50;color:#8af0c4}
+  .glossbody{padding:0 18px 16px}
+  .glosscopy{font-size:12px;color:#96a9cc;line-height:1.6;margin:0 0 8px}
+  .glosscopy code{background:#0e1729;color:#cfe0ff;padding:1px 6px;border-radius:6px;font-size:11.5px}
+  .glossfoot{display:flex;align-items:center;gap:10px;margin-top:8px;flex-wrap:wrap}
+  .glossfoot .gstat{font-size:11.5px;color:#7f92b6;line-height:1.45}
+  .glossfoot .gstat.warn{color:var(--warn)}
+  .glossfoot button{padding:6px 12px;font-size:12px;margin-left:auto}
+  .glossnote{margin-top:10px}
 
   /* 기록 */
   .log{max-height:44vh;overflow-y:auto;display:flex;flex-direction:column;gap:8px}
@@ -179,6 +199,19 @@
           </div>
         </section>
 
+        <details class="panel gloss" id="glossPanel">
+          <summary>📖 오늘 설교 용어 <span class="gcount" id="glossCount">0개</span></summary>
+          <div class="glossbody">
+            <p class="glosscopy">한 줄에 하나씩 <b>한국어=English</b>로 적으세요. 예: <code>딤낫 세라=Timnath-serah</code> <code>길갈=Gilgal</code><br>여기 적은 용어는 내장 용어보다 먼저 적용되고, 한→영 통역에 바로 반영됩니다.</p>
+            <textarea id="glossInput" rows="4" spellcheck="false" autocomplete="off" placeholder="딤낫 세라=Timnath-serah&#10;길갈=Gilgal"></textarea>
+            <div class="glossfoot">
+              <span class="gstat" id="glossStatus">예: 딤낫 세라=Timnath-serah</span>
+              <button class="ghost" id="glossClear" type="button">지우기</button>
+            </div>
+            <p class="hintline glossnote">내장 용어 자동 보정: 구속→redemption · 성화→sanctification · 칭의→justification · 언약→covenant · 성령님→the Holy Spirit · 십자가→the cross · 부활→resurrection · 복음→the Gospel · 회개→repentance · 대속→atonement · 코이노스→Koinos · 영생장로교회→Young Saeng Korean Presbyterian Church · 성경 권명·인명·직분 등</p>
+          </div>
+        </details>
+
         <section class="panel">
           <h2>번역 기록</h2>
           <div class="log" id="log"><div class="ph">아직 번역된 문장이 없습니다.</div></div>
@@ -230,6 +263,8 @@ const roomInput = $('roomInput');
 const startBtn = $('startBtn'), pulse = $('pulse'), stateText = $('stateText'), liveKo = $('liveKo'), errBox = $('err');
 const manualIn = $('manualIn'), sendBtn = $('sendBtn'),
       logBox = $('log'), cSent = $('cSent'), cFail = $('cFail'), cLast = $('cLast');
+const glossInput = $('glossInput'), glossCount = $('glossCount'),
+      glossStatus = $('glossStatus'), glossClear = $('glossClear');
 
 let PIN = '';
 let ROOM = (new URLSearchParams(location.search).get('room') || 'main').replace(/[^a-zA-Z0-9_-]/g, '') || 'main';
@@ -281,6 +316,7 @@ async function enterApp() {
   roomInput.value = ROOM;
   buildQr();
   applyModeUi();
+  refreshGlossaryUi();
 }
 
 $('pinBtn').addEventListener('click', async () => {
@@ -358,6 +394,76 @@ $('copyBtn').addEventListener('click', async () => {
   try { await navigator.clipboard.writeText(listenerUrl()); $('copyBtn').textContent = '복사됨 ✓';
         setTimeout(() => $('copyBtn').textContent = '링크 복사', 1500); } catch (e) {}
 });
+
+/* ---------------- 오늘 설교 용어 (custom glossary) ---------------- */
+/* 한 줄에 '한국어=English' (또는 ->, →, 탭). localStorage 에 저장되고 서버로 함께 보낸다. */
+function parseGlossaryText(raw) {
+  const pairs = [];
+  const seen = {};
+  let bad = 0;
+  String(raw || '').split(/\r?\n/).forEach((line) => {
+    line = line.trim();
+    if (!line || line.charAt(0) === '#') return;
+    const m = line.match(/^(.+?)\s*(?:=>|->|=|→|\t)\s*(.+)$/);
+    if (!m) { bad++; return; }
+    const ko = m[1].replace(/\s+/g, ' ').trim();
+    const en = m[2].replace(/\s+/g, ' ').trim();
+    if (!ko || !en || ko.length > 40 || en.length > 120 || /QXZ\s*\d+\s*QXZ/i.test(en)) { bad++; return; }
+    if (seen[ko]) return;
+    seen[ko] = 1;
+    if (pairs.length < 200) pairs.push({ ko: ko, en: en });
+  });
+  return { pairs: pairs, bad: bad };
+}
+
+function refreshGlossaryUi() {
+  if (!glossInput) return;
+  const r = parseGlossaryText(glossInput.value);
+  if (glossCount) {
+    glossCount.textContent = r.pairs.length ? r.pairs.length + '개 적용 중' : '0개';
+    glossCount.classList.toggle('has', r.pairs.length > 0);
+  }
+  if (glossStatus) {
+    if (!glossInput.value.trim()) {
+      glossStatus.textContent = '예: 딤낫 세라=Timnath-serah';
+      glossStatus.classList.remove('warn');
+    } else {
+      glossStatus.textContent = '적용 ' + r.pairs.length + '개 · 이 PC에 자동 저장됨' +
+        (r.bad ? ' · 형식 확인 ' + r.bad + '줄' : '');
+      glossStatus.classList.toggle('warn', r.bad > 0);
+    }
+  }
+}
+
+/* 한→영 요청에만 오늘의 용어를 붙인다(서버가 내장 용어보다 우선 적용). */
+function attachGlossary(payload) {
+  try {
+    if (payload && payload.tgt === 'en' && glossInput) {
+      const r = parseGlossaryText(glossInput.value);
+      if (r.pairs.length) payload.glossary = r.pairs;
+    }
+  } catch (e) {}
+  return payload;
+}
+
+if (glossInput) {
+  glossInput.value = store.get('glossary', '');
+  glossInput.addEventListener('input', () => {
+    store.set('glossary', glossInput.value);
+    refreshGlossaryUi();
+  });
+  refreshGlossaryUi();
+}
+if (glossClear) {
+  glossClear.addEventListener('click', () => {
+    if (!glossInput || !glossInput.value) return;
+    if (!confirm('오늘 설교 용어를 모두 지울까요?')) return;
+    glossInput.value = '';
+    store.set('glossary', '');
+    refreshGlossaryUi();
+    glossInput.focus();
+  });
+}
 
 /* ---------------- 전송 큐 ---------------- */
 const queue = [];
@@ -570,7 +676,7 @@ function sendChunk(text) {
   if (text === lastSent.text && Date.now() - lastSent.at < 2000) return false;  // 같은 조각 두 번 방지
   lastSent = { text: text, at: Date.now() };
   const m = MODE();
-  enqueue({ action: 'translate', text: text, src: m.src, tgt: m.tgt });
+  enqueue(attachGlossary({ action: 'translate', text: text, src: m.src, tgt: m.tgt }));
   return true;
 }
 
@@ -788,7 +894,7 @@ sendBtn.addEventListener('click', () => {
   const text = manualIn.value.trim();
   if (!text) return;
   const m = MODE();
-  enqueue({ action: 'translate', text: text, src: m.src, tgt: m.tgt });
+  enqueue(attachGlossary({ action: 'translate', text: text, src: m.src, tgt: m.tgt }));
   manualIn.value = '';
 });
 
