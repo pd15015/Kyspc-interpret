@@ -15,10 +15,18 @@
 | 단계 | 사용하는 것 | 비용 |
 |---|---|---|
 | 음성 인식 | 방송실 PC의 크롬 브라우저 (Google Web Speech) | 무료 |
-| 번역 | Google Apps Script `LanguageApp.translate` (한↔영) | 무료 |
-| 설교·성경 용어 보정 | 내장 용어집 + 방송실 ‘오늘 설교 용어’ (용어 보호·후보정) | 무료 |
+| 번역 | OpenAI `gpt-4o-mini` 설교 통역 → 실패 시 Google Apps Script `LanguageApp.translate` 자동 폴백 | 키 사용량만큼 / 폴백 무료 |
+| 설교·성경 용어 보정 | OpenAI 프롬프트에 오늘 설교 용어를 엄격 적용 + 폴백에서는 내장 용어집·용어 보호 | — |
 | 자막 전달 | Apps Script `CacheService` + 1.2초 폴링 | 무료 |
 | 화면 배포 | GitHub Pages (이 저장소) | 무료 |
+
+## 번역 엔진 (v4 · OpenAI 설교 통역 + 무료 폴백)
+
+- Apps Script Script Properties에 `OPENAI_API_KEY`가 있으면 **OpenAI `gpt-4o-mini`** 로 설교를 번역합니다(`temperature 0.2`, `max_tokens 300`). 시스템 프롬프트는 개신교 한↔영 교회 설교 실시간 통역사 역할을 주고, 한→영은 NIV/ESV 스타일의 자연스러운 구어 설교 영어, 영→한은 자연스러운 한국어 교회·설교 문체(존댓말)로 번역합니다. 음성 인식이 흔히 틀리는 동음·띄어쓰기(성령님, 구속=redemption, 성화=sanctification 등)를 설교 문맥으로 조용히 바로잡고, 오늘 설교 용어(`glossary`)를 엄격히 적용하며, 번역문만 출력합니다.
+- 같은 방의 최근 확정 번역 2~3줄을 문맥으로 함께 보내 대명사·주어가 자연스럽게 이어지게 합니다.
+- OpenAI가 HTTP 200이 아니거나 빈 응답·예외·오늘 설교 용어 누락이면 **자동으로 기존 무료 번역(LanguageApp + 용어 보정)으로 폴백**합니다. 라이브 예배 통역이 멈추지 않습니다.
+- 번역 응답에는 `engine: 'openai' | 'google'` 이 들어가고, 방송실 화면 상단 배지에 `OpenAI 설교 통역` 또는 `무료 번역` 이 표시됩니다(`?api=ping`의 `openaiConfigured`).
+- `OPENAI_API_KEY` 값은 로그·응답에 남기지 않습니다. 키는 Apps Script **프로젝트 설정 → 스크립트 속성**에만 저장합니다.
 
 ## 쓰는 방법
 
@@ -82,9 +90,9 @@
 
 ## 서버 API (`Code.gs`)
 
-- `GET  ?api=ping` → `{ ok, version, pairs: ['ko>en','en>ko'], glossaryTerms }`
+- `GET  ?api=ping` → `{ ok, version, pairs: ['ko>en','en>ko'], glossaryTerms, openaiConfigured, engine }`
 - `GET  ?api=poll&room=main&since=12` → `{ ok, latestSeq, lines, interim }` — 문장마다 `src`·`tgt`·`ko`·`en`
-- `POST { action:'translate', pin, room, src, tgt, text, glossary? }` → `{ ok, seq, src, tgt, ko, en, glossaryHits }`
+- `POST { action:'translate', pin, room, src, tgt, text, glossary? }` → `{ ok, seq, src, tgt, ko, en, glossaryHits, engine }`
 - `POST { action:'interim' | 'clear' | 'verify', pin, room }`
 - `text` 대신 예전처럼 `ko` 필드로 보내면 한→영입니다. `ko` 칸에는 항상 한국어, `en` 칸에는 항상 영어가 들어갑니다.
 - `glossary` 는 선택이며, `[{ko, en}]` 배열이나 `"한국어=English"` 줄 문자열을 받습니다(방송실 화면은 배열로 보냄). 한→영 번역에만 적용됩니다.

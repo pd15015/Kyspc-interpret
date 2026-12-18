@@ -335,6 +335,22 @@ def run_host():
       eq('비었을 때 배지 0개', document.getElementById('glossCount').textContent, '0개');
     })();
 
+    // --- 17. 번역 엔진 배지 (ping) ---
+    (function(){
+      showEngineStatus({ ok: true, openaiConfigured: true });
+      eq('OpenAI 설정 시 배지 문구', document.getElementById('engineBadge').textContent, 'OpenAI 설교 통역');
+      ok('OpenAI 배지 클래스', document.getElementById('engineBadge').classList.contains('openai') &&
+         !document.getElementById('engineBadge').classList.contains('google'));
+      showEngineStatus({ ok: true, openaiConfigured: false });
+      eq('무료 설정 시 배지 문구', document.getElementById('engineBadge').textContent, '무료 번역');
+      ok('무료 배지 클래스', document.getElementById('engineBadge').classList.contains('google') &&
+         !document.getElementById('engineBadge').classList.contains('openai'));
+      showEngineStatus(null);
+      eq('확인 실패 배지 문구', document.getElementById('engineBadge').textContent, '번역 엔진 확인 실패');
+      ok('실패 배지 클래스', document.getElementById('engineBadge').classList.contains('off'));
+      ok('배지에 ping 상태 반영 함수 있음', typeof loadEngineStatus === 'function' && typeof showEngineStatus === 'function');
+    })();
+
     __out.join('\n');
     """
     code = PRELUDE + hostpre + r"""
@@ -500,6 +516,9 @@ def run_static():
     ok('용어 패널은 접이식 details', re.search(r'<details[^>]*id="glossPanel"', host) is not None)
     ok('용어 예시 안내', '딤낫 세라=Timnath-serah' in host and '길갈=Gilgal' in host)
     ok('용어 지우기 버튼', 'id="glossClear"' in host)
+    ok('번역 엔진 배지 요소', 'id="engineBadge"' in host)
+    ok('ping 으로 엔진 상태 확인', "?api=ping" in host and 'loadEngineStatus' in host and 'openaiConfigured' in host)
+    ok('배지 문구 OpenAI 설교 통역 / 무료 번역', 'OpenAI 설교 통역' in host and '무료 번역' in host)
 
     idx = (ROOT / 'index.html').read_text(encoding='utf-8')
     ok('성도 화면 속도 배지', 'id="rateBadge"' in idx)

@@ -17,6 +17,12 @@
   header{display:flex;align-items:center;gap:12px;padding:14px 20px;border-bottom:1px solid var(--line);background:#0e1729;position:sticky;top:0;z-index:10}
   header h1{font-size:17px;margin:0;font-weight:800;letter-spacing:.2px}
   header .who{margin-left:auto;font-size:12px;color:var(--dim)}
+  header .engine{font-size:12px;font-weight:800;border-radius:999px;padding:5px 12px;white-space:nowrap;
+    border:1px solid var(--line);background:#1d2a49;color:var(--dim);margin-left:8px}
+  header .engine.openai{background:#17382c;border-color:#2a6b50;color:#8af0c4}
+  header .engine.google{background:#1d2a49;border-color:var(--line);color:#cfe0ff}
+  header .engine.off{background:#3a2230;border-color:#5a3040;color:#ffb3c4}
+  @media (max-width:640px){header{flex-wrap:wrap;row-gap:6px}header .who{font-size:11px}header .engine{font-size:11px;padding:4px 9px}}
   .wrap{padding:18px 20px 60px;max-width:1400px;margin:0 auto}
   .grid{display:grid;grid-template-columns:340px 1fr;gap:18px;align-items:start}
   @media (max-width:900px){.grid{grid-template-columns:1fr}}
@@ -129,6 +135,7 @@
 <header>
   <h1>🎙️ KYSPC 실시간 통역 · 방송실</h1>
   <span class="who" id="whoLine">pd@kychurch.com · Google Speech + Translate</span>
+  <span class="engine" id="engineBadge" title="번역 엔진 확인 중">번역 엔진 확인 중…</span>
 </header>
 
 <!-- PIN ------------------------------------------------ -->
@@ -265,6 +272,7 @@ const manualIn = $('manualIn'), sendBtn = $('sendBtn'),
       logBox = $('log'), cSent = $('cSent'), cFail = $('cFail'), cLast = $('cLast');
 const glossInput = $('glossInput'), glossCount = $('glossCount'),
       glossStatus = $('glossStatus'), glossClear = $('glossClear');
+const engineBadge = $('engineBadge');
 
 let PIN = '';
 let ROOM = (new URLSearchParams(location.search).get('room') || 'main').replace(/[^a-zA-Z0-9_-]/g, '') || 'main';
@@ -463,6 +471,38 @@ if (glossClear) {
     refreshGlossaryUi();
     glossInput.focus();
   });
+}
+
+/* ---------------- 번역 엔진 상태 (ping) ---------------- */
+function showEngineStatus(j) {
+  if (!engineBadge) return;
+  engineBadge.classList.remove('openai', 'google', 'off');
+  if (j && j.ok) {
+    const on = !!j.openaiConfigured;
+    engineBadge.classList.add(on ? 'openai' : 'google');
+    engineBadge.textContent = on ? 'OpenAI 설교 통역' : '무료 번역';
+    engineBadge.title = on
+      ? 'OpenAI gpt-4o-mini 설교 통역 (응답 실패 시 무료 번역으로 자동 폴백)'
+      : 'Google 무료 번역 (LanguageApp + 설교 용어 보정)';
+  } else {
+    engineBadge.classList.add('off');
+    engineBadge.textContent = '번역 엔진 확인 실패';
+    engineBadge.title = '서버 상태를 확인하지 못했습니다. 번역은 계속 시도합니다.';
+  }
+}
+async function loadEngineStatus() {
+  try {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 12000);
+    try {
+      const r = await fetch(API_BASE + '?api=ping&t=' + Date.now(), {
+        method: 'GET', redirect: 'follow', signal: ctl.signal
+      });
+      showEngineStatus(await r.json());
+    } finally { clearTimeout(timer); }
+  } catch (e) {
+    showEngineStatus(null);
+  }
 }
 
 /* ---------------- 전송 큐 ---------------- */
@@ -915,6 +955,7 @@ async function keepAwake() {
 /* ---------------- 시작 ---------------- */
 (async function init() {
   applyModeUi();
+  loadEngineStatus();
   if (location.protocol !== 'https:' && location.hostname !== 'localhost') {
     setErr('음성 인식은 HTTPS 주소에서만 동작합니다. https:// 주소로 열어 주세요.');
   }
