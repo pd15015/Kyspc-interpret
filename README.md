@@ -9,6 +9,7 @@
 
 - 성도용 화면: `index.html` — `https://pd15015.github.io/Kyspc-interpret/?room=main`
 - 방송실 화면: `host.html` — `https://pd15015.github.io/Kyspc-interpret/host.html`
+- 방송실 안정 버전(용어보정): `host-stable.html` — `https://pd15015.github.io/Kyspc-interpret/host-stable.html`
 
 ## 구성
 
@@ -33,6 +34,15 @@
 - OpenAI가 HTTP 200이 아니거나 빈 응답·예외·오늘 설교 용어 누락이면 **자동으로 기존 무료 번역(LanguageApp + 용어 보정)으로 폴백**합니다. 라이브 예배 통역이 멈추지 않습니다.
 - 번역 응답에는 `engine: 'openai' | 'google'` 이 들어가고, 방송실 화면 상단 배지에 `OpenAI 설교 통역` 또는 `무료 번역` 이 표시됩니다(`?api=ping`의 `openaiConfigured`).
 - `OPENAI_API_KEY` 값은 로그·응답에 남기지 않습니다. 키는 Apps Script **프로젝트 설정 → 스크립트 속성**에만 저장합니다.
+
+## 안정 버전 (용어보정) — `host-stable.html`
+
+2026-12-19에 v5.5와 비교해 보려고 별도 파일로 만든 방송실 화면입니다.
+
+- `aa462e6`(성경·설교 용어 보정 추가)의 `host.html` 로직을 그대로 두고, 교회 로고(`assets/kyspc-logo.png`)와 헤더 배지 **안정 버전 (용어보정)** 만 더했습니다.
+- `host.html`(v5.5)와 같은 백엔드(`Code.gs` v6 `/exec`)를 그대로 씁니다. 예전 단일 `{text, src, tgt}` POST 형식이라 v6에서 그대로 호환됩니다.
+- 방 이름 기본값은 `main` 그대로라 성도용 QR·주소(`index.html?room=main`)를 그대로 쓸 수 있습니다. 나란히 비교할 때는 방 이름만 `stabletest`처럼 바꿔 두 화면을 같은 성도 화면으로 볼 수 있습니다.
+- `host.html`(v5.5)·`index.html`·`Code.gs`는 바뀌지 않습니다.
 
 ## 쓰는 방법
 
