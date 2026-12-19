@@ -368,6 +368,110 @@ def run_host():
       ok('배지에 ping 상태 반영 함수 있음', typeof loadEngineStatus === 'function' && typeof showEngineStatus === 'function');
     })();
 
+    // --- 18. 크롬이 중간 결과를 새 인덱스로 처음부터 다시 보내도 같은 말을 중복 전송하지 않는다 (뭉침 방지) ---
+    (function(){
+      setMode('ko2en'); speedKey = 'fast'; applySpeedUi();
+      rec = buildRecognition(); wantActive = true; rec.onstart(); segs.clear(); finalWatermark = -1; __sent.length = 0;
+      const steps = [
+        '26년 한 해 동안',
+        '26년 한 해 동안 종교인 성경 통독을 통해',
+        '26년 한 해 동안 종교인 성경 통독을 통해 온 교회가',
+        '26년 한 해 동안 종교인 성경 통독을 통해 온 교회가 말씀을 읽으며',
+        '26년 한 해 동안 종교인 성경 통독을 통해 온 교회가 말씀을 읽으며 하나님과 동행하게 하시니 감사합니다'
+      ];
+      steps.forEach(function(txt, idx){
+        const arr = __mkResults(steps.slice(0, idx).map(function(t){ return { text: t, final: true }; })
+                                         .concat([{ text: txt, final: true }]));
+        rec.onresult({ resultIndex: idx, results: arr });
+      });
+      const pieces = __sent.map(function(p){ return p.text; });
+      const joined = pieces.join(' ');
+      ok('새 인덱스 누적 확정: 전체 문장이 한 번씩만 전송', joined === steps[steps.length - 1], 'joined=' + joined);
+      ok('전송 조각 1~5개(통째 반복 없음)', pieces.length >= 1 && pieces.length <= 5, JSON.stringify(pieces));
+      ok('머리말 중복 없음', joined.split('26년').length === 2, 'count=' + (joined.split('26년').length - 1));
+      wantActive = false; rec = null; segs.clear();
+    })();
+
+    // --- 19. 같은 인덱스 중간결과가 늘거나 앞 단어가 교정돼도 이미 보낸 부분은 다시 안 보낸다 ---
+    (function(){
+      setMode('ko2en'); speedKey = 'fast'; applySpeedUi();
+      rec = buildRecognition(); wantActive = true; rec.onstart(); segs.clear(); finalWatermark = -1; __sent.length = 0;
+      function interim(txt){ rec.onresult({ resultIndex: 0, results: __mkResults([{ text: txt, final: false }]) }); }
+      interim('젊었을 때는요 밥심으로 살고 나이가 들면 약심으로 산다고들 합니다 건강하십니까 여러분');
+      const first = __sent.map(function(p){ return p.text; }).join(' ');
+      interim('젊었을 때는요 전교인 밥심으로 살고 나이가 들면 약심으로 산다고들 합니다 건강하십니까 여러분');
+      interim('젊었을 때는요 종교인 밥심으로 살고 나이가 들면 약심으로 산다고들 합니다 건강하십니까 여러분');
+      const after = __sent.map(function(p){ return p.text; }).join(' ');
+      ok('교정 반복에도 같은 머리말을 다시 보내지 않는다',
+         (after.split('젊었을').length - 1) <= (first.split('젊었을').length - 1) + 1, 'first=' + first + ' | after=' + after);
+      ok('전체 재전송 없음', after.length < 160, 'len=' + after.length);
+      wantActive = false; rec = null; segs.clear();
+    })();
+
+    // --- 20. 긴 글은 문장 단위로 나눠 각각 따로 보낸다 ---
+    (function(){
+      setMode('ko2en'); __sent.length = 0;
+      sendChunk('하나님께서 우리를 사랑하셔서 아들을 보내 주셨습니다. 우리가 그를 믿으면 영생을 얻습니다. 오늘도 은혜 가운데 함께 기도하시겠습니다. 우리 주 예수 그리스도의 이름으로 기도합니다.');
+      const pieces = __sent.map(function(p){ return p.text; });
+      ok('긴 글 문장 단위로 나뉨(4조각)', pieces.length === 4, JSON.stringify(pieces));
+      ok('각 조각이 문장 끝을 가진다', pieces.every(function(p){ return /[.!?]$/.test(p); }), JSON.stringify(pieces));
+      ok('조각 길이 제한 이내', pieces.every(function(p){ return p.length <= LONG_SPLIT_CHARS; }));
+    })();
+
+    // --- 21. 오류·종료·워치독 충돌 뒤에도 듣는 중이면 반드시 재시작한다 ---
+    (function(){
+      const oldST = setTimeout, oldCT = clearTimeout;
+      let timers = [], tid = 0;
+      setTimeout = function(fn, ms){ const id = ++tid; timers.push({ id: id, fn: fn }); return id; };
+      clearTimeout = function(id){ timers = timers.filter(function(t){ return t.id !== id; }); };
+      function runTimers(){ let guard = 0; while (timers.length && guard++ < 50) { const t = timers.shift(); t.fn(); } }
+
+      setMode('ko2en');
+      rec = buildRecognition(); wantActive = true; starting = false; rec.onstart();
+      // network 오류 → onend → 자동 재시작
+      rec.onerror({ error: 'network' });
+      ok('network 오류 안내 문구', errBox.textContent.indexOf('인터넷') >= 0, errBox.textContent);
+      const before = rec.startCount;
+      rec.onend();
+      ok('onend 뒤 재시작 예약', timers.length > 0);
+      ok('재시작 상태 표시(자동 재시작 횟수)', stateText.textContent.indexOf('자동 재시작') >= 0, stateText.textContent);
+      ok('재시작 중 점 표시 conn', pulse.className.indexOf('conn') >= 0, pulse.className);
+      runTimers();
+      ok('재시작 start 호출', rec.startCount === before + 1);
+      ok('재시작 후 듣는 중 표시', pulse.className.indexOf('live') >= 0);
+
+      // no-speech → onend → 재시작
+      rec.onerror({ error: 'no-speech' });
+      rec.onend();
+      ok('no-speech 뒤에도 재시작 예약', timers.length > 0);
+      runTimers();
+      ok('no-speech 뒤 start 호출', rec.startCount === before + 2);
+
+      // 워치독 abort → onend 동시 충돌
+      lastResultAt = Date.now() - WATCHDOG_SILENCE_MS - 1000;
+      const stopBefore = rec.stopCount;
+      ok('워치독 발동', watchdogCheck(Date.now()) === true);
+      ok('워치독이 abort 호출', rec.stopCount > stopBefore);
+      runTimers();
+      ok('충돌 뒤에도 재시작됨', rec.startCount >= before + 3, 'starts=' + rec.startCount);
+
+      // start() 가 계속 실패(InvalidStateError) → 3번 뒤 인식기 객체를 새로 만든다
+      const stuck = rec;
+      stuck.start = function(){ throw new Error('InvalidStateError'); };
+      restartFails = 0; wantActive = true;
+      scheduleRestart(0);
+      runTimers();
+      ok('start 3회 실패 뒤 인식기 새로 만듦', rec !== stuck && !!rec, 'same=' + (rec === stuck));
+      ok('새 인식기가 듣기 시작', !!rec && rec.startCount === 1 && wantActive);
+
+      // 시작했는데 onstart 가 오지 않는 경우 → 워치독이 새로 만든다
+      const stuck2 = rec;
+      wantActive = true; starting = true; startingAt = Date.now() - 20000; recStartedAt = Date.now(); lastResultAt = Date.now();
+      ok('onstart 지연도 워치독이 복구', watchdogCheck(Date.now()) === true && rec !== stuck2);
+      wantActive = false; rec = null; segs.clear();
+      setTimeout = oldST; clearTimeout = oldCT;
+    })();
+
     __out.join('\n');
     """
     code = PRELUDE + hostpre + r"""
@@ -546,6 +650,12 @@ def run_static():
     ok('번역 타임아웃 8000ms', 'TRANSLATE_TIMEOUT_MS = 8000' in host)
     ok('대기열 적체 방지 상한', 'QUEUE_MAX_CHARS = 480' in host and 'trimBacklog' in host)
     ok('음성 인식 워치독', 'watchdogCheck' in host and 'WATCHDOG_SILENCE_MS = 20000' in host and 'WATCHDOG_MAX_SESSION_MS' in host)
+    ok('짧은 토막만 병합(뭉침 방지)', 'MERGE_FRAGMENT_MAX = 15' in host and 'MERGE_MAX_CHARS = 36' in host and 'takeNextItem' in host)
+    ok('긴 글 문장 단위 분할', 'splitLongText' in host and 'LONG_SPLIT_CHARS = 64' in host)
+    ok('인식 텍스트 이어짐 판별(중복 전송 방지)', 'acceptText' in host and 'textRelated' in host and 'sentCoverageEnd' in host)
+    ok('인식기 재생성 복구', 'rebuildRecognition' in host and 'restartFails' in host)
+    ok('재시작 상태 점 CSS', '.pulse.conn' in host and "setState('conn'" in host)
+    ok('pump 예외에도 풀림(try/finally)', 'finally {' in host and 'pumping = false' in host)
 
     idx = (ROOT / 'index.html').read_text(encoding='utf-8')
     ok('성도 화면 실패 백오프', 'failCount > 0' in idx and 'idleMs < 15000) return 800' in idx)
@@ -563,6 +673,187 @@ def run_static():
     return 'FAIL' not in '\n'.join(out)
 
 
+# ---------------------------------------------------------------------------
+# 비동기 pump() 검증: 모든 테스트가 '빠르게 말하면서 큐가 밀리는' 상황을 가상 서버로 재현한다.
+# ---------------------------------------------------------------------------
+ASYNC_STUB = r"""
+function FakeSR(){ this.lang=''; this.continuous=false; this.interimResults=false; this.maxAlternatives=1; }
+FakeSR.prototype.start = function(){ if (this.onstart) this.onstart(); };
+FakeSR.prototype.stop  = function(){ if (this.onend) this.onend(); };
+FakeSR.prototype.abort = function(){ if (this.onend) this.onend(); };
+const window = { SpeechRecognition: FakeSR, addEventListener(){}, };
+globalThis.AbortController = function(){ this.signal = {}; this.abort = function(){}; };
+
+globalThis.__calls = [];
+globalThis.__gates = [];
+globalThis.__timers = [];
+globalThis.__tid = 0;
+globalThis.__failLeft = 0;
+globalThis.setTimeout = function(fn, ms){ const id = ++__tid; __timers.push({ id: id, fn: fn }); return id; };
+globalThis.clearTimeout = function(id){ for (let k = 0; k < __timers.length; k++) if (__timers[k].id === id) { __timers.splice(k, 1); break; } };
+globalThis.setInterval = function(){ return 0; };
+globalThis.clearInterval = function(){};
+globalThis.__runOneTimer = function(){
+  if (!__timers.length) return false;
+  const t = __timers.shift(); t.fn(); return true;
+};
+// 가상 서버: 요청은 __release 가 게이트를 열 때까지 '진행 중' 으로 머문다.
+globalThis.fetch = async function(url, opt){
+  const body = JSON.parse(opt.body);
+  __calls.push(body);
+  await new Promise(function(res){ __gates.push(res); });
+  if (__failLeft > 0) { __failLeft--; throw new Error('network'); }
+  return { json: async function(){ return { ok: true, seq: __calls.length, src: body.src, tgt: body.tgt,
+    ko: body.text, en: 'EN ' + body.text, engine: 'openai' }; } };
+};
+globalThis.__release = function(n){
+  n = n || 1;
+  for (let k = 0; k < n; k++) { const r = __gates.shift(); if (r) r(); }
+};
+"""
+
+ASYNC_TEST = r"""
+const __results = [];
+function ok(name, cond, extra){ __results.push((cond ? 'PASS' : 'FAIL') + '  ' + name + (extra ? '  ' + extra : '')); }
+const __steps = [];
+globalThis.__steps = __steps;
+const T = function(text){ return { action: 'translate', text: text, src: 'ko', tgt: 'en' }; };
+
+// 1) 보통 문장은 합치지 않고, 아주 짧은 토막끼리만 합친다 (뭉침 방지)
+__steps.push(function(){ enqueue(T('첫 번째로 긴 문장이 여기에 들어옵니다')); });
+__steps.push(function(){
+  enqueue(T('감사합니다'));
+  enqueue(T('아멘'));
+  enqueue(T('두 번째 문장은 보통 길이의 문장입니다'));
+  enqueue(T('그리고'));
+  enqueue(T('끝까지'));
+});
+__steps.push(function(){
+  ok('첫 요청은 첫 문장', __calls.length === 1 && __calls[0].text === '첫 번째로 긴 문장이 여기에 들어옵니다');
+  __release(1);
+});
+__steps.push(function(){
+  ok('두 번째 요청: 짧은 토막끼리만 합침', __calls.length === 2 && __calls[1].text === '감사합니다 아멘', JSON.stringify(__calls.map(function(c){ return c.text; })));
+  __release(1);
+});
+__steps.push(function(){
+  ok('세 번째 요청: 보통 문장은 따로(합치지 않음)', __calls.length === 3 && __calls[2].text === '두 번째 문장은 보통 길이의 문장입니다', JSON.stringify(__calls.map(function(c){ return c.text; })));
+  __release(1);
+});
+__steps.push(function(){
+  ok('네 번째 요청: 토막 둘 합침', __calls.length === 4 && __calls[3].text === '그리고 끝까지', JSON.stringify(__calls.map(function(c){ return c.text; })));
+  __release(1);
+});
+__steps.push(function(){
+  ok('모두 처리 후 pumping=false, queue 비었음', pumping === false && queue.length === 0);
+});
+
+// 2) 요청 실패(네트워크·타임아웃)가 나도 pump 가 멈추지 않는다
+__steps.push(function(){
+  __calls.length = 0; __failLeft = 2;
+  __sentBefore = sent;
+  enqueue(T('실패할 첫 조각입니다 여러분'));
+  enqueue(T('성공할 두 번째 조각입니다'));
+});
+__steps.push(function(){
+  ok('첫 조각 요청됨(대기)', __calls.length === 1 && __calls[0].text === '실패할 첫 조각입니다 여러분');
+  __release(1);
+});
+__steps.push(function(){
+  ok('1차 실패 뒤 재시도 요청됨', __calls.length === 2, JSON.stringify(__calls.map(function(c){ return c.text; })));
+  __release(1);
+});
+__steps.push(function(){
+  ok('두 번째 조각도 요청됨(멈추지 않음)', __calls.length === 3 && __calls[2].text === '성공할 두 번째 조각입니다', JSON.stringify(__calls.map(function(c){ return c.text; })));
+  ok('실패 카운트 1', failed === __failBefore + 1, 'failed=' + failed);
+  __release(1);
+});
+__steps.push(function(){
+  ok('성공 카운트 증가 / pumping=false / queue 비었음', sent === __sentBefore + 1 && pumping === false && queue.length === 0, 'sent=' + sent);
+});
+
+// 3) 기록 함수(addLogResult)가 예외를 던져도 pump 는 계속 돈다
+__steps.push(function(){
+  const orig = addLogResult; let boomOnce = true;
+  addLogResult = function(item, res){ if (boomOnce) { boomOnce = false; throw new Error('log boom'); } return orig(item, res); };
+  __calls.length = 0; __failLeft = 0;
+  enqueue(T('첫 번째 로그에서 예외가 나는 문장'));
+});
+__steps.push(function(){
+  enqueue(T('그래도 처리되는 두 번째 문장'));
+  __release(1);
+});
+__steps.push(function(){
+  ok('로그 예외 뒤에도 다음 조각 요청됨', __calls.length === 2, 'calls=' + __calls.length);
+  __release(1);
+});
+__steps.push(function(){
+  ok('로그 예외 뒤 큐가 이어서 처리됨', __calls.length === 2 && queue.length === 0, 'calls=' + __calls.length + ' q=' + queue.length);
+});
+
+// 4) 큐 꺼내기가 한 번 예외를 던져도 finally 로 pump 가 살아난다 (타이머 재진입)
+globalThis.__t4 = {};
+__steps.push(function(){
+  const orig = takeNextItem; let once = true;
+  takeNextItem = function(){ if (once) { once = false; throw new Error('take boom'); } return orig(); };
+  __calls.length = 0;
+  enqueue(T('예외 뒤 다시 집어 가는 문장'));
+  __t4.pumpingAfterThrow = pumping;
+  __t4.timerAfterThrow = __timers.length;
+});
+__steps.push(function(){
+  ok('예외 직후 pumping=false 로 풀림', __t4.pumpingAfterThrow === false);
+  ok('타이머 재진입 예약됨', __t4.timerAfterThrow > 0, 'timers=' + __t4.timerAfterThrow);
+});
+__steps.push(function(){
+  ok('타이머 재진입 뒤 문장이 처리됨', __calls.length === 1 && queue.length === 0, 'calls=' + __calls.length + ' q=' + queue.length);
+  __release(1);
+});
+__steps.push(function(){
+  ok('예외 복구 뒤 pumping=false', pumping === false);
+});
+
+globalThis.__failBefore = failed;
+globalThis.__sentBefore = 0;
+globalThis.__done = false;
+globalThis.__idx = 0;
+globalThis.__step = function(){
+  if (__idx >= __steps.length) { globalThis.__done = true; return false; }
+  __steps[__idx++]();
+  return true;
+};
+"""
+
+
+def run_async():
+    """pump() 의 비동기 동작(병합 최소화·실패 후 계속·예외에도 안 멈춤)을 quickjs 로 검증."""
+    src = script_of(ROOT / 'host.html', 'KYSPC 실시간 통역 · 방송실 화면')
+    ctx = quickjs.Context()
+    try:
+        ctx.eval(PRELUDE + ASYNC_STUB + src + ASYNC_TEST)
+    except quickjs.JSException as e:
+        print('JS ERROR (async):', e)
+        return False
+    guard = 0
+    while guard < 800:
+        guard += 1
+        while True:
+            if not ctx.execute_pending_job():
+                break
+        if ctx.eval('__timers.length') > 0:
+            ctx.eval('__runOneTimer()')
+            continue
+        if ctx.eval('!!__done'):
+            break
+        if ctx.eval('__idx < __steps.length'):
+            ctx.eval('__step()')
+            continue
+        break
+    res = str(ctx.eval('__results.join("\\n")'))
+    print(res)
+    return 'FAIL' not in res and 'PASS' in res
+
+
 if __name__ == '__main__':
     print('==== host.html ====')
     a = run_host()
@@ -570,5 +861,7 @@ if __name__ == '__main__':
     b = run_listener()
     print('\n==== HTML 컨트롤 ====')
     c = run_static()
-    print('\nRESULT:', 'ALL PASS' if (a and b and c) else 'FAILURES PRESENT')
-    sys.exit(0 if (a and b and c) else 1)
+    print('\n==== pump 비동기 ====')
+    d = run_async()
+    print('\nRESULT:', 'ALL PASS' if (a and b and c and d) else 'FAILURES PRESENT')
+    sys.exit(0 if (a and b and c and d) else 1)
