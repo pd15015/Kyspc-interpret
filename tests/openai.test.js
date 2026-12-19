@@ -32,7 +32,7 @@ function makeSandbox(opts) {
   opts = opts || {};
   const props = Object.assign({}, opts.props || {});
   const cache = opts.cache || new Map();
-  const calls = { fetch: [], translate: [], logs: [] };
+  const calls = { fetch: [], fetchAll: [], translate: [], logs: [] };
   let fetchHandler = opts.fetch || (() => ({ code: 200, body: { choices: [{ message: { content: 'ok' } }] } }));
   let translateHandler = opts.translate || ((text) => text);
 
@@ -63,13 +63,25 @@ function makeSandbox(opts) {
     },
     UrlFetchApp: {
       fetch: (url, params) => {
-        calls.fetch.push({ url, params });
+        calls.fetch.push({ url, params, via: 'fetch' });
         const r = fetchHandler(url, params);
         if (r instanceof Error) throw r;
         return {
           getResponseCode: () => r.code,
           getContentText: () => (typeof r.body === 'string' ? r.body : JSON.stringify(r.body)),
         };
+      },
+      fetchAll: (requests) => {
+        calls.fetchAll.push(requests.length);
+        return requests.map((req) => {
+          calls.fetch.push({ url: req.url, params: req, via: 'fetchAll' });
+          const r = fetchHandler(req.url, req);
+          if (r instanceof Error) throw r;
+          return {
+            getResponseCode: () => r.code,
+            getContentText: () => (typeof r.body === 'string' ? r.body : JSON.stringify(r.body)),
+          };
+        });
       },
     },
     Logger: { log: (...a) => { calls.logs.push(a.map(String).join(' ')); } },
@@ -438,6 +450,201 @@ console.log('\n==== 5. doGet ping · doPost 응답의 engine ====');
   const logs = sb.__calls.logs.join('\n');
   ok('Logger 로그에 키 없음', logs.indexOf(TEST_KEY) < 0);
   ok('응답에 키 없음', r1.indexOf(TEST_KEY) < 0);
+}
+
+/* ------------------------------------------------------------------ */
+console.log('\n==== 6. v6 병렬 배치 번역 (items → fetchAll → 순서대로 개별 줄) ====');
+function srcOfPayload(payload) {
+  const u = payload.messages.find((m) => m.role === 'user').content;
+  const mark = 'Translate:\n';
+  const i = u.lastIndexOf(mark);
+  return i >= 0 ? u.slice(i + mark.length).trim() : u;
+}
+{
+  // 4문장 배치: OpenAI 요청 4개를 fetchAll 한 번으로 '동시에' 보내고, 원래 순서대로 별도 줄(seq)로 저장
+  const sb = makeSandbox({ props: { OPENAI_API_KEY: TEST_KEY }, translate: freeTranslateText });
+  sb.__setFetch((url, params) => sb.__openaiOk('EN<' + srcOfPayload(parsePayload({ params })).slice(0, 20) + '>'));
+  sb.__cache.set('room_main', JSON.stringify({
+    latestSeq: 1,
+    lines: [{ seq: 1, ts: 1, src: 'ko', tgt: 'en', ko: '이전 문장입니다.', en: 'This is the previous sentence.' }],
+    interim: null,
+  }));
+  const items = [
+    { text: '첫 번째 문장입니다', src: 'ko', tgt: 'en' },
+    { text: '두 번째 문장입니다', src: 'ko', tgt: 'en' },
+    { text: '세 번째 문장입니다', src: 'ko', tgt: 'en' },
+    { text: '네 번째 문장입니다', src: 'ko', tgt: 'en' },
+  ];
+  const res = JSON.parse(sb.doPost({
+    postData: { contents: JSON.stringify({ action: 'translate', pin: '15015', room: 'main', items }) },
+  }).content);
+  eq('배치 ok', res.ok, true);
+  eq('배치 count 4', res.count, 4);
+  eq('배치 results 4개', res.results.length, 4);
+  eq('결과는 원래 순서(ko)', res.results.map((r) => r.ko), items.map((it) => it.text));
+  eq('seq 는 2,3,4,5 로 각각 따로', res.results.map((r) => r.seq), [2, 3, 4, 5]);
+  ok('모든 항목 engine openai', res.results.every((r) => r.engine === 'openai'), JSON.stringify(res.results.map((r) => r.engine)));
+  ok('각 항목 번역문이 자기 문장의 것', res.results.every((r, i) => r.en.indexOf(items[i].text.slice(0, 8)) >= 0), JSON.stringify(res.results.map((r) => r.en)));
+  eq('fetchAll 한 번만 호출', sb.__calls.fetchAll, [4]);
+  eq('단건 fetch 는 쓰지 않음', sb.__calls.fetch.filter((c) => c.via === 'fetch').length, 0);
+  eq('fetchAll 요청 4개 모두 OpenAI 엔드포인트', sb.__calls.fetch.filter((c) => c.via === 'fetchAll').map((c) => c.url),
+     Array(4).fill('https://api.openai.com/v1/chat/completions'));
+  ok('fetchAll 요청에 Bearer 키', sb.__calls.fetch.filter((c) => c.via === 'fetchAll').every((c) => c.params.headers.Authorization === 'Bearer ' + TEST_KEY));
+  ok('응답에 ms/serverMs', typeof res.serverMs === 'number' && res.serverMs >= 0);
+  ok('배치 응답에 키 없음', JSON.stringify(res).indexOf(TEST_KEY) < 0);
+  const stored = JSON.parse(sb.__cache.get('room_main'));
+  eq('저장된 줄 수(기존 1 + 배치 4)', stored.lines.length, 5);
+  eq('저장된 줄 seq 순서', stored.lines.map((l) => l.seq), [1, 2, 3, 4, 5]);
+  eq('저장된 원문 순서', stored.lines.slice(1).map((l) => l.ko), items.map((it) => it.text));
+  ok('저장된 줄 모두 engine openai', stored.lines.slice(1).every((l) => l.engine === 'openai'));
+  eq('배치에서 LanguageApp 폴백 호출 없음', sb.__calls.translate.length, 0);
+  // 요청 문맥: 첫 항목은 방의 이전 문장, 두 번째 항목은 같은 배치 앞 문장 원문을 참고 문맥으로 받는다
+  const users = sb.__calls.fetch.map((c) => userMsg(parsePayload({ params: c.params })));
+  ok('첫 항목 문맥에 방의 이전 문장', users[0].indexOf('This is the previous sentence.') >= 0, users[0]);
+  ok('두 번째 항목 문맥에 배치 앞 문장 원문', users[1].indexOf('Original (context only): 첫 번째 문장입니다') >= 0, users[1]);
+  // 같은 배치를 다시 보내면 10초 중복 규칙으로 새 줄을 만들지 않는다
+  const dup = JSON.parse(sb.doPost({
+    postData: { contents: JSON.stringify({ action: 'translate', pin: '15015', room: 'main', items }) },
+  }).content);
+  eq('배치 재전송은 모두 duplicate', dup.results.map((r) => !!r.duplicate), [true, true, true, true]);
+  eq('중복 때 줄이 늘지 않음', JSON.parse(sb.__cache.get('room_main')).lines.length, 5);
+}
+{
+  // dir 형식({dir:'ko>en'}, {dir:{src,tgt}})과 혼합 방향도 지원
+  const sb = makeSandbox({ props: { OPENAI_API_KEY: TEST_KEY }, translate: freeTranslateText });
+  sb.__setFetch((url, params) => {
+    const p = parsePayload({ params });
+    const sys = sysMsg(p);
+    const src = srcOfPayload(p);
+    return sb.__openaiOk(sys.indexOf('into natural spoken English') >= 0 ? 'EN:' + src : 'KO:' + src);
+  });
+  const res = JSON.parse(sb.doPost({
+    postData: { contents: JSON.stringify({ action: 'translate', pin: '15015', room: 'main', items: [
+      { text: '한국어 문장입니다', dir: 'ko>en' },
+      { text: 'The Lord is my shepherd.', dir: { src: 'en', tgt: 'ko' } },
+      { text: '방향 없는 문장', src: 'ko', tgt: 'en' },
+    ] }) },
+  }).content);
+  eq('dir 항목 3개 결과', res.count, 3);
+  eq('ko>en 항목 ko/en', [res.results[0].ko, res.results[0].en], ['한국어 문장입니다', 'EN:한국어 문장입니다']);
+  eq('en>ko 항목 ko/en', [res.results[1].ko, res.results[1].en], ['KO:The Lord is my shepherd.', 'The Lord is my shepherd.']);
+  eq('항목별 방향 src/tgt', res.results.map((r) => [r.src, r.tgt]), [['ko', 'en'], ['en', 'ko'], ['ko', 'en']]);
+  eq('혼합 방향 seq 순서', res.results.map((r) => r.seq), [1, 2, 3]);
+}
+{
+  // 실패한 항목만 무료 폴백, 나머지는 OpenAI 유지
+  const sb = makeSandbox({ props: { OPENAI_API_KEY: TEST_KEY }, translate: freeTranslateText });
+  sb.__setFetch((url, params) => {
+    const src = srcOfPayload(parsePayload({ params }));
+    if (src.indexOf('실패할') >= 0) return { code: 500, body: { error: { message: 'boom' } } };
+    return sb.__openaiOk('OPENAI:' + src);
+  });
+  const res = JSON.parse(sb.doPost({
+    postData: { contents: JSON.stringify({ action: 'translate', pin: '15015', room: 'main', items: [
+      { text: '성공할 첫 문장입니다', src: 'ko', tgt: 'en' },
+      { text: '실패할 두 번째 문장입니다', src: 'ko', tgt: 'en' },
+      { text: '성공할 세 번째 문장입니다', src: 'ko', tgt: 'en' },
+    ] }) },
+  }).content);
+  eq('부분 실패 배치도 ok', res.ok, true);
+  eq('항목별 engine', res.results.map((r) => r.engine), ['openai', 'google', 'openai']);
+  ok('실패 항목만 무료 번역', res.results[1].out.indexOf('FREE[') === 0, res.results[1].out);
+  eq('LanguageApp 호출은 실패 항목 1개만', sb.__calls.translate.length, 1);
+  eq('폴백 호출 원문', sb.__calls.translate[0].text, '실패할 두 번째 문장입니다');
+  eq('순서 유지 seq', res.results.map((r) => r.seq), [1, 2, 3]);
+}
+{
+  // fetchAll 전체 예외 → 모든 항목을 무료 번역으로 폴백하고 순서는 유지
+  const sb = makeSandbox({ props: { OPENAI_API_KEY: TEST_KEY }, translate: freeTranslateText });
+  sb.__setFetch(() => new Error('fetchAll network error'));
+  const res = JSON.parse(sb.doPost({
+    postData: { contents: JSON.stringify({ action: 'translate', pin: '15015', room: 'main', items: [
+      { text: '첫 문장', src: 'ko', tgt: 'en' }, { text: '둘째 문장', src: 'ko', tgt: 'en' },
+    ] }) },
+  }).content);
+  eq('fetchAll 예외에도 배치 ok', res.ok, true);
+  eq('모두 google 폴백', res.results.map((r) => r.engine), ['google', 'google']);
+  ok('폴백 번역문', res.results.every((r) => r.out.indexOf('FREE[') === 0));
+  eq('폴백 호출 2회(항목당 1회)', sb.__calls.translate.length, 2);
+  eq('폴백 순서 유지', res.results.map((r) => r.ko), ['첫 문장', '둘째 문장']);
+}
+{
+  // 오늘 설교 용어: 한→영 항목에만 적용, 용어가 빠진 항목만 폴백
+  const sb = makeSandbox({ props: { OPENAI_API_KEY: TEST_KEY }, translate: freeTranslateText });
+  sb.__setFetch((url, params) => {
+    const p = parsePayload({ params });
+    const sys = sysMsg(p);
+    const src = srcOfPayload(p);
+    if (src.indexOf('딤낫 세라') >= 0 && sys.indexOf('Timnath-serah') >= 0) return sb.__openaiOk('We read Timnath-serah.');
+    if (src.indexOf('딤낫 세라') >= 0) return sb.__openaiOk('We read the place.');   // 용어 누락
+    return sb.__openaiOk('EN:' + src);
+  });
+  const res = JSON.parse(sb.doPost({
+    postData: { contents: JSON.stringify({ action: 'translate', pin: '15015', room: 'main',
+      glossary: [{ ko: '딤낫 세라', en: 'Timnath-serah' }],
+      items: [
+        { text: '이번 주는 딤낫 세라입니다', src: 'ko', tgt: 'en' },
+        { text: '은혜를 나눕니다', src: 'ko', tgt: 'en' },
+      ] }) },
+  }).content);
+  eq('용어 포함 항목은 openai + 용어 반영', [res.results[0].engine, res.results[0].en], ['openai', 'We read Timnath-serah.']);
+  eq('용어 없는 항목도 openai', res.results[1].engine, 'openai');
+  eq('용어 빠짐 없어 LanguageApp 은 안 씀', sb.__calls.translate.length, 0);
+  // 용어가 빠진 출력은 glossarySatisfied_ 로 걸러 폴백된다
+  const sb2 = makeSandbox({ props: { OPENAI_API_KEY: TEST_KEY }, translate: freeTranslateText });
+  sb2.__setFetch(() => sb2.__openaiOk('We read the place.'));
+  const r2 = JSON.parse(sb2.doPost({
+    postData: { contents: JSON.stringify({ action: 'translate', pin: '15015', room: 'main',
+      glossary: [{ ko: '딤낫 세라', en: 'Timnath-serah' }],
+      items: [{ text: '이번 주는 딤낫 세라입니다', src: 'ko', tgt: 'en' }] }) },
+  }).content);
+  eq('용어 누락 항목은 무료 폴백', r2.results[0].engine, 'google');
+}
+{
+  // 키 없음·항목 상한·빈 항목·Pin 검증
+  const sb = makeSandbox({ props: {}, translate: freeTranslateText });
+  const res = JSON.parse(sb.doPost({
+    postData: { contents: JSON.stringify({ action: 'translate', pin: '15015', room: 'main', items: [
+      { text: '키 없이 첫 문장', src: 'ko', tgt: 'en' }, { text: '키 없이 둘째 문장', src: 'ko', tgt: 'en' },
+    ] }) },
+  }).content);
+  eq('키 없음 배치도 ok', res.ok, true);
+  eq('키 없음 → fetchAll 0회', sb.__calls.fetchAll.length, 0);
+  eq('키 없음 → 모두 google', res.results.map((r) => r.engine), ['google', 'google']);
+  eq('키 없음 → 순서 유지', res.results.map((r) => r.ko), ['키 없이 첫 문장', '키 없이 둘째 문장']);
+  const sb2 = makeSandbox({ props: { OPENAI_API_KEY: TEST_KEY } });
+  sb2.__setFetch(() => sb2.__openaiOk('ok'));
+  const many = [];
+  for (let i = 0; i < 12; i++) many.push({ text: '문장 ' + i, src: 'ko', tgt: 'en' });
+  const rm = JSON.parse(sb2.doPost({
+    postData: { contents: JSON.stringify({ action: 'translate', pin: '15015', room: 'main', items: many }) },
+  }).content);
+  eq('항목이 상한(8)을 넘으면 8개만 처리', rm.count, 8);
+  eq('상한 초과 시 fetchAll 도 8개', sb2.__calls.fetchAll, [8]);
+  const empty = JSON.parse(sb2.doPost({
+    postData: { contents: JSON.stringify({ action: 'translate', pin: '15015', room: 'main', items: [{ text: '   ' }] }) },
+  }).content);
+  eq('빈 항목만 있으면 empty_text', empty.error, 'empty_text');
+  const badpin = JSON.parse(sb2.doPost({
+    postData: { contents: JSON.stringify({ action: 'translate', pin: '0000', room: 'main', items: [{ text: '문장', src: 'ko', tgt: 'en' }] }) },
+  }).content);
+  eq('배치도 PIN 검증', badpin.error, 'bad_pin');
+  // 공백 정리·빈 항목 건너뛰기
+  const skip = JSON.parse(sb2.doPost({
+    postData: { contents: JSON.stringify({ action: 'translate', pin: '15015', room: 'main', items: [
+      { text: '  앞뒤   공백이   있는 문장  ', src: 'ko', tgt: 'en' }, { text: '' }, { text: '둘째 문장', src: 'ko', tgt: 'en' },
+    ] }) },
+  }).content);
+  eq('빈 항목은 건너뛰고 2개 처리', skip.count, 2);
+  eq('공백 정리 후 원문', skip.results[0].ko, '앞뒤 공백이 있는 문장');
+  // 기존 단건 형식은 그대로 동작하고 fetchAll 을 쓰지 않는다
+  sb2.__calls.fetchAll.length = 0;
+  sb2.__setFetch(() => sb2.__openaiOk('Single works.'));
+  const single = JSON.parse(sb2.doPost({
+    postData: { contents: JSON.stringify({ action: 'translate', pin: '15015', room: 'main', src: 'ko', tgt: 'en', text: '단건 문장입니다' }) },
+  }).content);
+  eq('기존 단건 형식 하위 호환 ok', [single.ok, single.out, single.engine], [true, 'Single works.', 'openai']);
+  eq('단건은 fetchAll 미사용', sb2.__calls.fetchAll.length, 0);
 }
 
 /* ------------------------------------------------------------------ */

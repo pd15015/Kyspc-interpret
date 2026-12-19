@@ -241,6 +241,10 @@ def run_host():
     eq('번역 요청 타임아웃 8초', TRANSLATE_TIMEOUT_MS, 8000);
     eq('대기열 글자 상한(비상용)', QUEUE_MAX_CHARS, 6000);
     ok('확정 토막 최소 길이 설정 있음', MIN_FINAL_CHARS >= 1 && FINAL_GRACE_MS > 0);
+    eq('v5.4 확정 토막 유예 550ms', FINAL_GRACE_MS, 550);
+    eq('v5.4 짧은 조각 보류 유예 550ms', HELD_GRACE_MS, 550);
+    eq('v5.4 배치 최대 4문장', BATCH_MAX_ITEMS, 4);
+    ok('v5.4 배치 타임아웃 설정', BATCH_TIMEOUT_MS >= 8000);
 
     // --- 12. 단계를 고르면 선택값·배지·안내가 함께 바뀐다 ---
     (function(){
@@ -284,6 +288,97 @@ def run_host():
       pauseCase('final', 5000, '문장이 끝날 때까지 기다립니다', false, '문장 끝: 짧게 멈춰도 보내지 않는다');
       resetStream();
       speedKey = 'fast'; applySpeedUi();
+    })();
+
+    // --- 13b. v5.4 대기 시간 단축: 짧은 조각도 550ms 만 기다리고, 보류 확정 뒤엔 바로 보낸다 ---
+    (function(){
+      setMode('ko2en');
+      wantActive = true;
+      // (1) 빠름: 확정된 짧은 조각 '있느' — acceptFinal 이 finalPending 을 세운 상태.
+      //     예전에는 max(pause,1500)=1500ms + pause 500ms 로 2초까지 걸렸다.
+      speedKey = 'fast'; applySpeedUi();
+      resetStream();
+      rstate.changedAt = Date.now() - 600;
+      heldWords = ['있느'];
+      rstate.finalPending = true;
+      let before = __sent.length;
+      flushOnPause();
+      ok('빠름: 확정 토막이 600ms 에 보낸다(예전 1300~2000ms)', __sent.length === before + 1 && __sent[__sent.length-1].text === '있느',
+         JSON.stringify(__sent.slice(before).map(function(p){ return p.text; })));
+      resetStream();
+      rstate.changedAt = Date.now() - 400;
+      heldWords = ['있느'];
+      rstate.finalPending = true;
+      before = __sent.length;
+      flushOnPause();
+      ok('빠름: 확정 토막도 400ms 에서는 아직 기다린다', __sent.length === before);
+      resetStream();
+      // (1b) 빠름: 보류된 조각이 finalPending 이 아니면 아직 보내지 않는다(단어 중간 조각 방지 유지)
+      rstate.changedAt = Date.now() - 600;
+      heldWords = ['있느'];
+      before = __sent.length;
+      flushOnPause();
+      ok('빠름: 미확정 보류 조각은 600ms 에 보내지 않는다', __sent.length === before);
+      resetStream();
+      // (2) 보통(1.1s): 확정된 짧은 조각은 쉼 기준(1.1초)을 더 기다리지 않고 FINAL_GRACE(550ms) 뒤에 보낸다
+      speedKey = 'normal'; applySpeedUi();
+      resetStream();
+      rstate.changedAt = Date.now() - 400;
+      heldWords = ['솟는'];
+      rstate.finalPending = true;
+      before = __sent.length;
+      flushOnPause();
+      ok('보통: 확정 토막은 400ms 에서는 기다린다', __sent.length === before);
+      rstate.changedAt = Date.now() - 600;
+      flushOnPause();
+      ok('보통: 확정 토막은 600ms 에 보낸다(1.1초 더 기다리지 않음)', __sent.length === before + 1,
+         JSON.stringify(__sent.slice(before).map(function(p){ return p.text; })));
+      resetStream();
+      // (3) 문장 끝 모드: 확정(finalPending) 뒤 1.3초가 아니라 550ms 에 보낸다
+      speedKey = 'final'; applySpeedUi();
+      resetStream();
+      rstate.words = norm('마지막 남은 말이 여기 있습니다').split(' ');
+      rstate.sentCount = 0;
+      rstate.finalPending = true;
+      rstate.changedAt = Date.now() - 600;
+      before = __sent.length;
+      flushOnPause();
+      ok('문장 끝: 확정 뒤 600ms 에 보낸다(FINAL_GRACE 550ms)', __sent.length === before + 1,
+         JSON.stringify(__sent.slice(before).map(function(p){ return p.text; })));
+      resetStream();
+      speedKey = 'fast'; applySpeedUi();
+    })();
+
+    // --- 13c. v5.4 배치 묶기: 1건은 단건, 2~4건은 items 배열(문장은 합치지 않음), 5건 넘으면 4+나머지 ---
+    (function(){
+      queue.length = 0; pumping = false;
+      function Q(t){ return { action: 'translate', text: t, src: 'ko', tgt: 'en' }; }
+      queue.push(Q('혼자 온 문장입니다'));
+      ok('큐에 1건이면 배치 없음(단건 즉시)', takeBatchItems() === null && queue.length === 1);
+      queue.push(Q('둘째 문장입니다')); queue.push(Q('셋째 문장입니다')); queue.push(Q('넷째 문장입니다'));
+      const b = takeBatchItems();
+      ok('4건은 한 배치로 묶인다', Array.isArray(b) && b.length === 4, JSON.stringify(b && b.length));
+      ok('배치 순서 유지', b && b[0].text === '혼자 온 문장입니다' && b[1].text === '둘째 문장입니다' && b[2].text === '셋째 문장입니다' && b[3].text === '넷째 문장입니다');
+      ok('배치 뒤 큐 비움', queue.length === 0);
+      for (let k = 1; k <= 6; k++) queue.push(Q('밀린 문장 ' + k + '번째'));
+      const b2 = takeBatchItems();
+      ok('6건이면 최대 4건만 배치', b2 && b2.length === 4 && queue.length === 2, 'batch=' + (b2 && b2.length) + ' q=' + queue.length);
+      b2.shift(); queue.shift(); queue.shift();
+      queue.length = 0;
+      queue.push({ action: 'clear' }); queue.push(Q('번역이 아닌 항목이 앞에 있음'));
+      ok('translate 가 아닌 항목이 앞이면 배치하지 않음', takeBatchItems() === null && queue.length === 2);
+      queue.length = 0;
+      const payload = buildBatchPayload([{ text: '첫 문장', src: 'ko', tgt: 'en' }, { text: 'Second one', src: 'en', tgt: 'ko' }]);
+      ok('배치 본문 action translate + items 배열', payload.action === 'translate' && Array.isArray(payload.items) && payload.items.length === 2);
+      ok('배치 items 는 문장별 객체(합치지 않음)', payload.items[0].text === '첫 문장' && payload.items[1].text === 'Second one' && payload.text === undefined);
+      ok('배치 항목에 방향 src/tgt', payload.items[0].src === 'ko' && payload.items[0].tgt === 'en' && payload.items[1].src === 'en' && payload.items[1].tgt === 'ko');
+      // 한→영 항목이 있으면 오늘 설교 용어를 배치에 함께 싣는다
+      const inp = document.getElementById('glossInput');
+      inp.value = '딤낫 세라=Timnath-serah';
+      const p2 = buildBatchPayload([{ text: '딤낫 세라 입니다', src: 'ko', tgt: 'en' }]);
+      ok('배치에 오늘 설교 용어 포함', Array.isArray(p2.glossary) && p2.glossary.length === 1);
+      inp.value = '';
+      queue.length = 0; pumping = false;
     })();
 
     // --- 14. 글자 수 기준도 단계마다 다르다 ---
@@ -606,7 +701,7 @@ def run_host():
 
     // --- 27. 방송실 화면 버전 표기 ---
     (function(){
-      ok('버전 상수 v5.3', HOST_VERSION === 'v5.3', HOST_VERSION);
+      ok('버전 상수 v5.4', HOST_VERSION === 'v5.4', HOST_VERSION);
       ok('헤더 버전 배지 존재', !!document.getElementById('verBadge'));
     })();
 
@@ -791,7 +886,9 @@ def run_static():
     ok('대기열 문장 병합 없음(뭉침 방지)', 'MERGE_FRAGMENT_MAX' not in host and 'takeNextItem' in host)
     ok('긴 글 문장·어미 단위 분할', 'splitLongText' in host and 'LONG_SPLIT_CHARS = 64' in host and 'splitWordsToChunks' in host)
     ok('인식 텍스트 단어 누적·겹침 정렬(중복·스킵 방지)', 'mergeHypothesis' in host and 'alignWords' in host and 'wordNear' in host and 'heldWords' in host)
-    ok('방송실 화면 버전 표기', 'HOST_VERSION' in host and 'id="verBadge"' in host and "HOST_VERSION = 'v5.3'" in host)
+    ok('방송실 화면 버전 표기', 'HOST_VERSION' in host and 'id="verBadge"' in host and "HOST_VERSION = 'v5.4'" in host)
+    ok('v5.4 병렬 배치 구조', 'BATCH_MAX_ITEMS = 4' in host and 'BATCH_TIMEOUT_MS' in host and 'takeBatchItems' in host and 'buildBatchPayload' in host and 'addLogBatch' in host and 'sendBatch' in host)
+    ok('v5.4 대기 시간 단축 상수', 'FINAL_GRACE_MS = 550' in host and 'HELD_GRACE_MS = 550' in host)
     ok('인식기 재생성 복구', 'rebuildRecognition' in host and 'restartFails' in host)
     ok('재시작 상태 점 CSS', '.pulse.conn' in host and "setState('conn'" in host)
     ok('pump 예외에도 풀림(try/finally)', 'finally {' in host and 'pumping = false' in host)
@@ -828,6 +925,8 @@ globalThis.__gates = [];
 globalThis.__timers = [];
 globalThis.__tid = 0;
 globalThis.__failLeft = 0;
+globalThis.__seq = 1;
+globalThis.__batchFailIndex = -1;
 globalThis.setTimeout = function(fn, ms){ const id = ++__tid; __timers.push({ id: id, fn: fn }); return id; };
 globalThis.clearTimeout = function(id){ for (let k = 0; k < __timers.length; k++) if (__timers[k].id === id) { __timers.splice(k, 1); break; } };
 globalThis.setInterval = function(){ return 0; };
@@ -837,12 +936,20 @@ globalThis.__runOneTimer = function(){
   const t = __timers.shift(); t.fn(); return true;
 };
 // 가상 서버: 요청은 __release 가 게이트를 열 때까지 '진행 중' 으로 머문다.
+// items 배열이 오면 서버가 항목별로 개별 결과(results)를 돌려주는 배치 응답을 흉내 낸다.
 globalThis.fetch = async function(url, opt){
   const body = JSON.parse(opt.body);
   __calls.push(body);
   await new Promise(function(res){ __gates.push(res); });
   if (__failLeft > 0) { __failLeft--; throw new Error('network'); }
-  return { json: async function(){ return { ok: true, seq: __calls.length, src: body.src, tgt: body.tgt,
+  if (body.items && body.items.length) {
+    return { json: async function(){ return { ok: true, room: 'main', count: body.items.length,
+      results: body.items.map(function(it, idx){
+        if (idx === __batchFailIndex) return { ok: false, error: 'empty_translation', src: it.src, tgt: it.tgt, text: it.text };
+        return { ok: true, seq: __seq++, src: it.src, tgt: it.tgt, ko: it.text, en: 'EN ' + it.text, engine: 'openai' };
+      }) }; } };
+  }
+  return { json: async function(){ return { ok: true, seq: __seq++, src: body.src, tgt: body.tgt,
     ko: body.text, en: 'EN ' + body.text, engine: 'openai' }; } };
 };
 globalThis.__release = function(n){
@@ -858,30 +965,30 @@ const __steps = [];
 globalThis.__steps = __steps;
 const T = function(text){ return { action: 'translate', text: text, src: 'ko', tgt: 'en' }; };
 
-// 1) 대기열은 병합하지 않고 보낸 순서 그대로 하나씩 보낸다 (말풍선 뭉침 방지)
-__steps.push(function(){ enqueue(T('첫 번째로 긴 문장이 여기에 들어옵니다')); });
+// 1) 첫 문장은 단건(대기 0), 처리 중 쌓인 문장들은 합치지 않고 items 배열 하나로 병렬 요청
+__steps.push(function(){ logBox.children.length = 0; logBox.firstChild = null; enqueue(T('첫 번째로 긴 문장이 여기에 들어옵니다')); });
 __steps.push(function(){
   enqueue(T('감사합니다'));
   enqueue(T('아멘'));
   enqueue(T('두 번째 문장은 보통 길이의 문장입니다'));
 });
 __steps.push(function(){
-  ok('첫 요청은 첫 문장', __calls.length === 1 && __calls[0].text === '첫 번째로 긴 문장이 여기에 들어옵니다');
+  ok('첫 요청은 첫 문장(단건, 대기 0)', __calls.length === 1 && __calls[0].text === '첫 번째로 긴 문장이 여기에 들어옵니다' && !__calls[0].items);
   __release(1);
 });
 __steps.push(function(){
-  ok('두 번째 요청: 짧은 토막도 합치지 않고 그대로', __calls.length === 2 && __calls[1].text === '감사합니다', JSON.stringify(__calls.map(function(c){ return c.text; })));
+  const c = __calls[1] || {};
+  ok('밀린 3문장은 한 번의 POST(items 3개)로 묶음', __calls.length === 2 && Array.isArray(c.items) && c.items.length === 3,
+     JSON.stringify(__calls.map(function(x){ return x.items ? x.items.length : x.text; })));
+  ok('문장은 합치지 않고 각각 따로', !!c.items && c.items[0].text === '감사합니다' && c.items[1].text === '아멘' && c.items[2].text === '두 번째 문장은 보통 길이의 문장입니다');
+  ok('배치 items 에 항목별 방향', !!c.items && c.items.every(function(it){ return it.src === 'ko' && it.tgt === 'en'; }));
   __release(1);
 });
 __steps.push(function(){
-  ok('세 번째 요청: 다음 토막도 그대로', __calls.length === 3 && __calls[2].text === '아멘', JSON.stringify(__calls.map(function(c){ return c.text; })));
-  __release(1);
-});
-__steps.push(function(){
-  ok('네 번째 요청: 보통 문장은 따로', __calls.length === 4 && __calls[3].text === '두 번째 문장은 보통 길이의 문장입니다', JSON.stringify(__calls.map(function(c){ return c.text; })));
-  __release(1);
-});
-__steps.push(function(){
+  const texts = logBox.children.map(function(x){ return x.children[0].textContent; });
+  ok('배치 결과 3건이 개별 말풍선으로 로그에 남음(최신이 위)', texts.length === 4 && texts[0].indexOf('두 번째 문장은 보통') >= 0 && texts[1].indexOf('아멘') >= 0 && texts[2].indexOf('감사합니다') >= 0,
+     JSON.stringify(texts));
+  ok('4건 모두 sent 증가', sent === 4, 'sent=' + sent);
   ok('모두 처리 후 pumping=false, queue 비었음', pumping === false && queue.length === 0);
 });
 
@@ -948,6 +1055,43 @@ __steps.push(function(){
 });
 __steps.push(function(){
   ok('예외 복구 뒤 pumping=false', pumping === false);
+});
+
+// 5) 5건이 밀리면 최대 4건은 배치(병렬), 나머지 1건은 다음 단건으로. 배치 안 한 항목 실패만 실패 처리
+__steps.push(function(){
+  __calls.length = 0; __failLeft = 0; __seq = 100; __batchFailIndex = 1;
+  globalThis.__sent5 = sent; globalThis.__fail5 = failed;
+  logBox.children.length = 0; logBox.firstChild = null;
+  enqueue(T('배치 앞 첫 문장입니다'));
+});
+__steps.push(function(){
+  for (let k = 2; k <= 6; k++) enqueue(T('밀린 문장 ' + k + '번째입니다'));
+});
+__steps.push(function(){
+  ok('첫 요청은 단건', __calls.length === 1 && __calls[0].text === '배치 앞 첫 문장입니다');
+  __release(1);
+});
+__steps.push(function(){
+  const c = __calls[1] || {};
+  ok('큐 5건 중 4건만 배치', __calls.length === 2 && !!c.items && c.items.length === 4, JSON.stringify(__calls.map(function(x){ return x.items ? x.items.length : x.text; })).slice(0, 200));
+  ok('배치 순서 유지(2~5번째)', !!c.items && c.items[0].text === '밀린 문장 2번째입니다' && c.items[3].text === '밀린 문장 5번째입니다');
+  __release(1);
+});
+__steps.push(function(){
+  const texts = logBox.children.map(function(x){ return x.children[0].textContent; });
+  ok('배치 4건 중 성공 3건 + 실패 1건만 실패 처리', sent === __sent5 + 4 && failed === __fail5 + 1, 'sent=' + sent + ' failed=' + failed);
+  ok('배치 실패 항목은 실패로 표시', (function(){
+    const f = logBox.children.filter(function(x){ return x.children[1].textContent.indexOf('(번역 실패)') >= 0; });
+    return f.length === 1 && f[0].children[0].textContent.indexOf('밀린 문장 3번째입니다') >= 0;
+  })(), JSON.stringify(texts));
+  ok('배치 성공 항목은 개별 줄(3건)', logBox.children.filter(function(x){ return x.children[0].textContent.indexOf('밀린 문장') >= 0 && x.children[1].textContent.indexOf('(번역 실패)') < 0; }).length === 3, JSON.stringify(texts));
+  const c = __calls[2] || {};
+  ok('남은 1건은 다음 단건 요청', __calls.length === 3 && c.text === '밀린 문장 6번째입니다' && !c.items, JSON.stringify(__calls.map(function(x){ return x.items ? x.items.length : x.text; })));
+  __release(1);
+});
+__steps.push(function(){
+  ok('나머지 1건까지 처리 후 sent +5 / failed +1', sent === __sent5 + 5 && failed === __fail5 + 1 && queue.length === 0 && pumping === false, 'sent=' + sent + ' failed=' + failed);
+  __batchFailIndex = -1;
 });
 
 globalThis.__failBefore = failed;

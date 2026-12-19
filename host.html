@@ -268,7 +268,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
    ============================================================ */
 const API_BASE = 'https://script.google.com/macros/s/AKfycbwdJl2iOykcH8dQ_9s4IGhTK5fs4AaRTd8uwjLfhlI2wfwEI7cjvhr7mXuZlX7dM_IkKA/exec';
 const DEFAULT_LISTEN_BASE = 'https://pd15015.github.io/Kyspc-interpret/';
-const HOST_VERSION = 'v5.3';   // 방송실 화면 버전(헤더 배지에 표시 — 새로고침 후 이 값이 바뀌었는지 눈으로 확인)
+const HOST_VERSION = 'v5.4';   // 방송실 화면 버전(헤더 배지에 표시 — 새로고침 후 이 값이 바뀌었는지 눈으로 확인)
 
 const $ = (id) => document.getElementById(id);
 const pinInput = $('pinInput'), gateError = $('gateError'), gate = $('gate'), app = $('app');
@@ -523,10 +523,13 @@ const CHUNK_HARD_CHARS = 46;       // 자연 경계가 없을 때 어절 경계�
 const FLUSH_SOFT_CHARS = 36;       // 쉼·확정으로 한꺼번에 보낼 때 한 말풍선 목표
 const FLUSH_HARD_CHARS = 48;       // 쉼·확정으로 한꺼번에 보낼 때 한 말풍선 최대
 const MIN_FINAL_CHARS = 4;         // 확정이 와도 이보다 짧은 토막('있느','읽' 등)은 다음 말과 이어 붙게 잠시 기다린다
-const FINAL_GRACE_MS = 1300;       // 짧은 확정 토막을 기다려 주는 시간
+const FINAL_GRACE_MS = 550;        // v5.4: 1300 → 550. 정말 1~3자 미완성 확정 토막만 이만큼 짧게 기다린다(쉼·어미 완성은 즉시 전송)
+const HELD_GRACE_MS = 550;         // v5.4: 짧은 조각(heldWords) 보류 시간(기존 max(pause,1500) → 550ms). 보류 뒤 쉼 기준을 넘었으면 곧바로 보낸다
 const SHORT_WINDOW_WORDS = 2;      // 이보다 짧은 인식 창은 다음 창을 보고 이어 붙인다(단어 중간 조각 방지)
 const LOOKBACK_WORDS = 120;        // 크롬이 다시 보낸 창을 대조할 최근 단어 수
 const STREAM_MAX_WORDS = 600;      // 누적 단어 보관 상한(넘으면 오래된 것부터 정리)
+const BATCH_MAX_ITEMS = 4;         // v5.4: 앞 요청 처리 중 쌓인 조각은 최대 4개까지 한 번의 POST(items 배열)로 병렬 번역한다(문장은 합치지 않음)
+const BATCH_TIMEOUT_MS = 15000;    // v5.4: 배치 요청 타임아웃(서버가 fetchAll 로 동시에 번역)
 const queue = [];
 let pumping = false;
 
@@ -564,9 +567,88 @@ function trimBacklog() {
   }
 }
 
-/* 대기열은 보낸 순서 그대로 하나씩 보낸다(병합하지 않는다 — 말풍선이 뭉치지 않게). */
+/* 대기열은 보낸 순서 그대로 보낸다(문장을 합치지 않는다 — 말풍선이 뭉치지 않게).
+   단건 요청이 도는 동안 2건 이상 쌓이면, 문장들을 합치지 않고 items 배열로 묶어
+   한 번의 POST로 보내 서버가 fetchAll 로 병렬 번역하게 한다(v5.4). */
 function takeNextItem() {
   return queue.shift();
+}
+
+/* 큐 앞쪽의 translate 항목을 최대 BATCH_MAX_ITEMS 개 꺼내 items 배열 요청을 만든다.
+   큐에 2건 미만이면 null(단건 경로로 즉시 전송 — 대기 0ms). */
+function takeBatchItems() {
+  if (queue.length < 2) return null;
+  if (!queue[0] || queue[0].action !== 'translate') return null;
+  const items = [];
+  while (queue.length && items.length < BATCH_MAX_ITEMS && queue[0] && queue[0].action === 'translate') {
+    items.push(queue.shift());
+  }
+  if (items.length < 2) { for (let k = items.length - 1; k >= 0; k--) queue.unshift(items[k]); return null; }
+  return items;
+}
+
+/* 배치 POST 본문: 문장은 각각 따로 {text, src, tgt} 로 담는다(합치지 않음). */
+function buildBatchPayload(items) {
+  const out = [];
+  let needGlossary = false;
+  for (let k = 0; k < items.length; k++) {
+    const it = items[k];
+    const src = it.src || MODE().src, tgt = it.tgt || MODE().tgt;
+    out.push({ text: it.text, src: src, tgt: tgt });
+    if (tgt === 'en') needGlossary = true;
+  }
+  const payload = { action: 'translate', items: out };
+  try {
+    if (needGlossary && glossInput) {
+      const r = parseGlossaryText(glossInput.value);
+      if (r.pairs.length) payload.glossary = r.pairs;
+    }
+  } catch (e) {}
+  return payload;
+}
+
+/* 배치 응답(results 배열)을 원래 순서대로 하나씩 기록한다. */
+function addLogBatch(items, res) {
+  const results = (res && Array.isArray(res.results)) ? res.results : [];
+  for (let k = 0; k < items.length; k++) {
+    const item = items[k];
+    const r = results[k];
+    if (r && r.ok !== false) {
+      sent++;
+      if (cSent) cSent.textContent = sent;
+      if (cLast) cLast.textContent = new Date().toTimeString().slice(0, 5);
+      addLogResult(item, r);
+    } else {
+      failed++;
+      if (cFail) cFail.textContent = failed;
+      addLog(item.text, '(번역 실패)', true, item.src, item.tgt);
+    }
+  }
+}
+
+/* 배치 요청 한 번(items 2~4개)을 보내고 결과를 기록한다. */
+async function sendBatch(items) {
+  const payload = buildBatchPayload(items);
+  let ok = false, res = null;
+  for (let attempt = 0; attempt < 2 && !ok; attempt++) {
+    try {
+      const j = await api(payload, BATCH_TIMEOUT_MS);
+      if (j && j.ok) { ok = true; res = j; break; }
+      if (j && j.error === 'bad_pin') { setErr('PIN이 만료되었습니다. 새로고침 후 다시 들어와 주세요.'); queue.length = 0; break; }
+    } catch (e) {}
+    if (!ok && attempt === 0) await new Promise(r => setTimeout(r, 300));
+  }
+  try {
+    if (ok) addLogBatch(items, res);
+    else {
+      for (let k = 0; k < items.length; k++) {
+        const item = items[k];
+        failed++;
+        if (item.action === 'translate') addLog(item.text, '(번역 실패)', true, item.src, item.tgt);
+      }
+      if (cFail) cFail.textContent = failed;
+    }
+  } catch (e) {}
 }
 
 async function pump() {
@@ -574,8 +656,10 @@ async function pump() {
   pumping = true;
   try {
     while (queue.length) {
-      const item = takeNextItem();
       try { trimBacklog(); } catch (e) {}
+      const batch = takeBatchItems();
+      if (batch) { await sendBatch(batch); continue; }
+      const item = takeNextItem();
       let ok = false, res = null;
       for (let attempt = 0; attempt < 2 && !ok; attempt++) {
         try {
@@ -1070,15 +1154,18 @@ function flushByLength() {
   return any;
 }
 
-/* 쉼(무음) 타이머: 설정 시간 동안 인식 창이 그대로면 남은 말을 보낸다. */
+/* 쉼(무음) 타이머: 설정 시간 동안 인식 창이 그대로면 남은 말을 보낸다.
+   v5.4: 짧은 조각(heldWords) 보류는 최대 HELD_GRACE_MS(550ms)만 기다리고,
+   보류를 확정한 뒤에는 이미 쉼 기준을 넘었으면 곧바로 보낸다(대기가 겹쳐 2초씩 늘지 않게). */
 function flushOnPause() {
   if (!wantActive) return;
   const c = speedCfg();
   const now = Date.now();
+  const idle = now - (rstate.changedAt || now);   // commitHeld 가 changedAt 을 갱신하기 전에 계산해 둔다
+  const wasFinal = rstate.finalPending;
   if (heldWords.length) {
-    const hidle = now - (rstate.changedAt || now);
-    const hgrace = Math.max(c.pause || 0, 1500);
-    if ((c.pause > 0 && hidle >= hgrace) || (rstate.finalPending && hidle >= FINAL_GRACE_MS) || hidle >= 2500) {
+    const hgrace = Math.max(c.pause || 0, HELD_GRACE_MS);
+    if ((c.pause > 0 && idle >= hgrace) || (wasFinal && idle >= FINAL_GRACE_MS) || idle >= 2500) {
       commitHeld();
     } else return;
   }
@@ -1086,12 +1173,11 @@ function flushOnPause() {
   if (!pend.length) return;
   const text = pend.join(' ');
   if (isStub(text)) return;
-  const idle = now - (rstate.changedAt || now);
   const enough = text.length >= Math.max(1, c.minChars || 1);
   if (c.pause > 0 && enough && idle >= c.pause) { flushAllPending(); return; }
-  if (rstate.finalPending && idle >= FINAL_GRACE_MS) { flushAllPending(); return; }
+  if (wasFinal && idle >= FINAL_GRACE_MS) { flushAllPending(); return; }
   // 아주 짧은 토막이 오래 남으면(무음) 그래도 보낸다. ('문장 끝' 모드에서는 확정이 온 뒤에만)
-  if ((c.pause > 0 || rstate.finalPending) && idle >= 3000) flushAllPending();
+  if ((c.pause > 0 || wasFinal) && idle >= 3000) flushAllPending();
 }
 
 /* 남은 말을 모두 보낸다(정지·연결 끊김·모드 전환 직전). 짧아도 버리지 않는다. */
