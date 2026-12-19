@@ -416,6 +416,8 @@ function resetAll() {
 function nextDelay() {
   // 새 문장이 없을 때는 간격을 늘려 구글 서버 호출 수를 아낀다(무료 할당량 보호).
   // v5: 활성 방은 0.8초(요청 시작 기준 주기)로 좁혀 자막이 올라오는 체감 지연을 줄인다.
+  // 실패가 이어지면 간격을 빠르게 늘려 서버를 두드리지 않는다(끊김 뒤 복구).
+  if (failCount > 0) return Math.min(3000, 600 + failCount * 600);
   if (idleMs < 15000) return 800;
   if (idleMs < 60000) return 2000;
   return 3000;
@@ -428,7 +430,7 @@ async function poll() {
   let ok = false;
   try {
     const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), 12000);
+    const timer = setTimeout(() => ctl.abort(), 8000);
     const r = await fetch(url, { credentials: 'omit', cache: 'no-store', signal: ctl.signal });
     clearTimeout(timer);
     const j = await r.json();

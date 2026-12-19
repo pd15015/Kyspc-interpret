@@ -508,7 +508,9 @@ async function loadEngineStatus() {
 }
 
 /* ---------------- 전송 큐 ---------------- */
-const MERGE_MAX_CHARS = 220;   // 대기열이 밀릴 때 합쳐 보낼 조각의 최대 글자 수
+const MERGE_MAX_CHARS = 220;      // 대기열이 밀릴 때 합쳐 보낼 조각의 최대 글자 수
+const QUEUE_MAX_CHARS = 480;      // 대기 중인 미전송 번역 글자 상한(넘으면 오래된 조각부터 버린다)
+const TRANSLATE_TIMEOUT_MS = 8000; // 개별 번역 요청 타임아웃(이전 25초 → 8초: 한 건이 늘어져 전체가 멈추지 않게)
 const queue = [];
 let pumping = false;
 
@@ -530,14 +532,24 @@ async function pump() {
       const next = queue.shift();
       item = Object.assign({}, item, { text: norm(item.text + ' ' + next.text) });
     }
+    // 적체 방지: 대기 중인 글자가 상한을 넘으면 오래된 조각부터 버리고 최신 발화를 우선한다.
+    (function trimBacklog() {
+      let pending = 0;
+      for (let k = 0; k < queue.length; k++) pending += norm(queue[k] && queue[k].text || '').length + 1;
+      while (queue.length && pending > QUEUE_MAX_CHARS) {
+        const old = queue.shift();
+        pending -= norm(old && old.text || '').length + 1;
+        if (old && old.action === 'translate') { failed++; cFail.textContent = failed; }
+      }
+    })();
     let ok = false, res = null;
     for (let attempt = 0; attempt < 2 && !ok; attempt++) {
       try {
-        const j = await api(item);
+        const j = await api(item, item.action === 'translate' ? TRANSLATE_TIMEOUT_MS : 20000);
         if (j && j.ok) { ok = true; res = j; break; }
         if (j && j.error === 'bad_pin') { setErr('PIN이 만료되었습니다. 새로고침 후 다시 들어와 주세요.'); queue.length = 0; break; }
       } catch (e) {}
-      await new Promise(r => setTimeout(r, 700));
+      if (!ok && attempt === 0) await new Promise(r => setTimeout(r, 300));
     }
     if (ok) {
       sent++;
@@ -555,7 +567,11 @@ async function pump() {
 
 /* ---------------- 음성 인식 ---------------- */
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-let rec = null, wantActive = false, starting = false, restartTimer = null, tickTimer = null;
+let rec = null, wantActive = false, starting = false, restartTimer = null, tickTimer = null, watchdogTimer = null;
+/* 워치독: 크롬 Web Speech 가 장시간 뒤 onresult 없이 조용히 멈추는 경우를 되살린다. */
+const WATCHDOG_SILENCE_MS = 20000;              // onresult 가 20초 동안 없으면 재시작
+const WATCHDOG_MAX_SESSION_MS = 5 * 60 * 1000;  // 한 인식 세션이 5분을 넘으면 미리 새 세션으로 교체
+let lastResultAt = 0, recStartedAt = 0;
 
 /* ---- 통역 방향 (🇰🇷 한→영 기본 / 🇺🇸 영→한) ---- */
 const MODES = {
@@ -808,6 +824,38 @@ function openInterim(results) {
   return '';
 }
 
+function scheduleRestart(delay) {
+  clearTimeout(restartTimer);
+  restartTimer = setTimeout(() => {
+    if (!wantActive || !rec) return;
+    const now = Date.now();
+    try {
+      rec.start(); starting = true; recStartedAt = now; lastResultAt = now;
+    } catch (e) {
+      scheduleRestart(700);
+    }
+  }, delay || 250);
+}
+
+/* 워치독: 시작 시각·마지막 결과 시각을 보고 멈춘 인식기를 중단→재시작한다.
+   (중단하면 onend 가 불려 남은 말을 보내고 scheduleRestart 로 새 세션을 연다) */
+function watchdogCheck(now) {
+  if (!wantActive || !rec) return false;
+  now = now || Date.now();
+  const silent = lastResultAt && (now - lastResultAt) > WATCHDOG_SILENCE_MS;
+  const aged = recStartedAt && (now - recStartedAt) > WATCHDOG_MAX_SESSION_MS;
+  if (!silent && !aged) return false;
+  flushAll();
+  lastResultAt = now;
+  recStartedAt = 0;
+  starting = false;
+  setState('', '다시 연결 중… (음성 인식 재시작)');
+  try { rec.abort(); } catch (e) { try { rec.stop(); } catch (e2) {} }
+  // onend 가 끝내 오지 않는 경우를 대비한 보험
+  scheduleRestart(500);
+  return true;
+}
+
 function buildRecognition() {
   const r = new SR();
   r.lang = MODE().rec;
@@ -817,6 +865,8 @@ function buildRecognition() {
 
   r.onstart = () => {
     starting = false;
+    lastResultAt = Date.now();
+    recStartedAt = Date.now();
     segs.clear();
     finalWatermark = -1;
     setState('live', '듣는 중 · 끊어 읽기 ' + speedLabel() + ' — 말씀을 인식하고 있습니다');
@@ -825,6 +875,7 @@ function buildRecognition() {
 
   r.onresult = (e) => {
     const now = Date.now();
+    lastResultAt = now;
     let liveText = '';
     const start = Math.max(0, e.resultIndex || 0);
 
@@ -875,11 +926,7 @@ function buildRecognition() {
     segs.clear();
     if (!wantActive) return;
     setState('', '다시 연결 중…');
-    clearTimeout(restartTimer);
-    restartTimer = setTimeout(() => {
-      if (!wantActive) return;
-      try { r.start(); starting = true; } catch (e) { setTimeout(() => { try { r.start(); } catch (e2) {} }, 700); }
-    }, 250);
+    scheduleRestart(250);
   };
   return r;
 }
@@ -892,11 +939,14 @@ function startRecognition() {
   wantActive = true;
   applySpeedUi();
   if (!rec) rec = buildRecognition();
+  lastResultAt = Date.now(); recStartedAt = Date.now();
   try { rec.start(); starting = true; setState('live', '마이크 연결 중…'); }
   catch (e) { /* 이미 시작됨 */ }
   startBtn.textContent = '■ 통역 정지';
   clearInterval(tickTimer);
   tickTimer = setInterval(flushOnPause, 60);    // 쉼(무음) 감시 (v5: 120→60ms, 문장 끝을 더 빨리 붙잡는다)
+  clearInterval(watchdogTimer);
+  watchdogTimer = setInterval(() => watchdogCheck(Date.now()), 2000);
   keepAwake();
 }
 
@@ -904,6 +954,7 @@ function stopRecognition() {
   wantActive = false;
   clearTimeout(restartTimer);
   clearInterval(tickTimer); tickTimer = null;
+  clearInterval(watchdogTimer); watchdogTimer = null;
   flushAll();               // 남은 말은 보내고 (segs 는 onend 에서 정리)
   if (rec) { try { rec.stop(); } catch (e) {} }
   setState('', '정지됨 — 통역 시작을 누르면 다시 시작합니다');

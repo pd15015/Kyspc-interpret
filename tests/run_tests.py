@@ -182,6 +182,20 @@ def run_host():
       wantActive = false;
     })();
 
+    // --- 7-1. 워치독: onresult 가 오래 없으면 끊고 재시작 ---
+    (function(){
+      rec = buildRecognition();
+      wantActive = true; starting = false;
+      rec.onstart();                    // lastResultAt / recStartedAt 설정
+      const t0 = lastResultAt;
+      ok('워치독: 방금 결과가 있으면 재시작 안 함', watchdogCheck(t0 + 5000) === false);
+      const before = rec.stopCount;
+      ok('워치독: 20초 넘게 결과 없으면 재시작', watchdogCheck(t0 + WATCHDOG_SILENCE_MS + 1000) === true);
+      ok('워치독: 인식기 중단 호출', rec.stopCount > before, 'stopCount=' + rec.stopCount);
+      ok('워치독: 최대 세션 나이 5분', WATCHDOG_MAX_SESSION_MS === 300000);
+      wantActive = false; rec = null;
+    })();
+
     // --- 8. 기록: 방향에 맞는 원문/번역 표시 ---
     (function(){
       logBox.children.length = 0; logBox.firstChild = null;
@@ -221,6 +235,9 @@ def run_host():
     eq('영어 보통', [SPEEDS.en.normal.pause, SPEEDS.en.normal.maxChars, SPEEDS.en.normal.hardChars], [1100, 65, 90]);
     eq('영어 여유', [SPEEDS.en.slow.pause, SPEEDS.en.slow.maxChars, SPEEDS.en.slow.hardChars], [1600, 90, 120]);
     eq('문장 끝은 길이 끊기 없음', [SPEEDS.ko.final.maxChars, SPEEDS.en.final.maxChars, SPEEDS.ko.final.pause], [0, 0, 0]);
+    eq('번역 요청 타임아웃 8초', TRANSLATE_TIMEOUT_MS, 8000);
+    eq('대기열 글자 상한', QUEUE_MAX_CHARS, 480);
+    ok('적체 시 합치기 상한이 대기열 상한보다 작다', MERGE_MAX_CHARS < QUEUE_MAX_CHARS);
 
     // --- 12. 단계를 고르면 선택값·배지·안내가 함께 바뀐다 ---
     (function(){
@@ -428,6 +445,13 @@ def run_listener():
     eq('원문 토글 이름(영어 자막일 때)', origLabel.textContent, '한국어 원문');
     eq('음성 버튼 이름(영어)', voiceBtn.textContent, '🔊 English Voice: OFF');
 
+    // 폴링 간격·실패 백오프 (v5)
+    failCount = 0; idleMs = 0; eq('활성 폴링 800ms', nextDelay(), 800);
+    failCount = 2; ok('연속 실패 시 간격을 늘린다', nextDelay() > 800, 'd=' + nextDelay());
+    failCount = 0; idleMs = 20000; eq('조용해지면 2초', nextDelay(), 2000);
+    idleMs = 70000; eq('더 조용해지면 3초', nextDelay(), 3000);
+    failCount = 0; idleMs = 0;
+
     // TTS 가 문장의 tgt 언어로 말한다
     speechOn = true;
     __speech.length = 0;
@@ -519,8 +543,12 @@ def run_static():
     ok('번역 엔진 배지 요소', 'id="engineBadge"' in host)
     ok('ping 으로 엔진 상태 확인', "?api=ping" in host and 'loadEngineStatus' in host and 'openaiConfigured' in host)
     ok('배지 문구 OpenAI 설교 통역 / 무료 번역', 'OpenAI 설교 통역' in host and '무료 번역' in host)
+    ok('번역 타임아웃 8000ms', 'TRANSLATE_TIMEOUT_MS = 8000' in host)
+    ok('대기열 적체 방지 상한', 'QUEUE_MAX_CHARS = 480' in host and 'trimBacklog' in host)
+    ok('음성 인식 워치독', 'watchdogCheck' in host and 'WATCHDOG_SILENCE_MS = 20000' in host and 'WATCHDOG_MAX_SESSION_MS' in host)
 
     idx = (ROOT / 'index.html').read_text(encoding='utf-8')
+    ok('성도 화면 실패 백오프', 'failCount > 0' in idx and 'idleMs < 15000) return 800' in idx)
     ok('성도 화면 속도 배지', 'id="rateBadge"' in idx)
     ok('성도 화면 − / + 버튼', 'id="rateDown"' in idx and 'id="rateUp"' in idx)
     m2 = re.search(r'<input type="range" id="rateRange"([^>]*)>', idx)
