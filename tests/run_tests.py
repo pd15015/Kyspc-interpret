@@ -133,31 +133,34 @@ def run_host():
     eq('영어 어미 규칙 미적용(다/요)', boundaryCuts('Hana and dula'), []);
     eq('한국어 어미 규칙 유지', (function(){ setMode('ko2en'); const r = boundaryCuts('하나님이 세상을 사랑하시다 이렇게'); setMode('en2ko'); return r.length > 0; })(), true);
 
-    // --- 4. 영어 길이 끊기(빠름 45자) ---
+    // --- 4. 영어 길이 끊기(빠름 40자) ---
     (function(){
-      const s = { text: 'For God so loved the world that he gave his one and only Son, so that everyone who believes', sent: '', changedAt: 0 };
+      function setPend(txt){ resetStream(); rstate.words = norm(txt).split(' '); rstate.sentCount = 0; rstate.changedAt = Date.now(); }
+      const sText = 'For God so loved the world that he gave his one and only Son, so that everyone who believes';
+      setPend(sText);
       const before = __sent.length;
-      flushByLength(s);
-      ok('45자 넘으면 끊어 보낸다', __sent.length === before + 1, 'sent=' + JSON.stringify(__sent.slice(before)));
+      flushByLength();
+      ok('40자 넘으면 끊어 보낸다', __sent.length === before + 1, 'sent=' + JSON.stringify(__sent.slice(before)));
       const chunk = __sent.length > before ? __sent[__sent.length-1].text : '';
-      ok('보낸 조각이 45~62자(자연 경계, hardChars 이내)', chunk.length >= 20 && chunk.length <= SPEEDS.en.fast.hardChars, 'len=' + chunk.length + ' chunk=' + chunk);
+      ok('보낸 조각이 자연 경계, hardChars 이내', chunk.length >= 20 && chunk.length <= SPEEDS.en.fast.hardChars, 'len=' + chunk.length + ' chunk=' + chunk);
       const c2 = SPEEDS.en.fast;
-      const s2 = { text: 'we are gathered here today to worship our gracious and loving heavenly father together', sent: '', changedAt: 0 };
-      flushByLength(s2);
+      setPend('we are gathered here today to worship our gracious and loving heavenly father together');
+      flushByLength();
       const ch2 = __sent[__sent.length-1].text;
-      ok('구두점이 없으면 45자 목표보다 늘어나되 hardChars 이내',
-         ch2.length <= c2.hardChars && ch2.indexOf(' ') > 0 && s2.text.indexOf(ch2) === 0, 'len=' + ch2.length + ' chunk=' + ch2);
+      ok('구두점이 없으면 어절 경계로 끊되 hardChars 이내',
+         ch2.length <= c2.hardChars && ch2.indexOf(' ') > 0, 'len=' + ch2.length + ' chunk=' + ch2);
       ok('단어 중간에서 자르지 않음(마지막이 온전한 단어)',
          /[A-Za-z',.]$/.test(chunk) && chunk.slice(-1) !== ' ' , 'tail=' + JSON.stringify(chunk.slice(-12)));
-      ok('조각이 원문의 앞부분과 일치', s.sent.length > 0 && s.text.indexOf(s.sent) === 0, 'sent=' + s.sent);
+      ok('보낸 조각이 원문의 앞부분과 일치', sText.indexOf(chunk) === 0, 'chunk=' + chunk);
     })();
 
-    // --- 5. 짧은 영어는 아직 보내지 않는다(쉼 0.7초 전) ---
+    // --- 5. 짧은 영어는 아직 보내지 않는다 ---
     (function(){
-      const s = { text: 'Let us pray', sent: '', changedAt: Date.now() };
+      resetStream(); rstate.words = norm('Let us pray').split(' '); rstate.sentCount = 0; rstate.changedAt = Date.now();
       const before = __sent.length;
-      flushByLength(s);
+      flushByLength();
       ok('짧은 영어 interim 은 기다린다', __sent.length === before);
+      resetStream();
     })();
 
     // --- 6. 수동 입력·음성 조각의 전송 페이로드가 방향을 싣는다 ---
@@ -236,8 +239,8 @@ def run_host():
     eq('영어 여유', [SPEEDS.en.slow.pause, SPEEDS.en.slow.maxChars, SPEEDS.en.slow.hardChars], [1600, 90, 120]);
     eq('문장 끝은 길이 끊기 없음', [SPEEDS.ko.final.maxChars, SPEEDS.en.final.maxChars, SPEEDS.ko.final.pause], [0, 0, 0]);
     eq('번역 요청 타임아웃 8초', TRANSLATE_TIMEOUT_MS, 8000);
-    eq('대기열 글자 상한', QUEUE_MAX_CHARS, 480);
-    ok('적체 시 합치기 상한이 대기열 상한보다 작다', MERGE_MAX_CHARS < QUEUE_MAX_CHARS);
+    eq('대기열 글자 상한(비상용)', QUEUE_MAX_CHARS, 6000);
+    ok('확정 토막 최소 길이 설정 있음', MIN_FINAL_CHARS >= 1 && FINAL_GRACE_MS > 0);
 
     // --- 12. 단계를 고르면 선택값·배지·안내가 함께 바뀐다 ---
     (function(){
@@ -255,18 +258,21 @@ def run_host():
       ok('문장 끝 안내', speedHint.textContent.indexOf('문장이 완전히 끝날 때까지') >= 0, 'hint=' + speedHint.textContent);
     })();
 
-    // --- 13. 쉼(무음) 기준: 단계마다 0.4 / 0.7 / 1.1 / 1.6초 ---
+    // --- 13. 쉼(무음) 기준: 단계마다 0.3 / 0.5 / 1.1 / 1.6초 ---
     (function(){
       setMode('ko2en');
       wantActive = true;
       function pauseCase(key, agoMs, text, wantSend, name){
         speedKey = key; applySpeedUi();
-        segs.clear();
-        segs.set(0, { text: text, sent: '', changedAt: Date.now() - agoMs });
+        resetStream();
+        rstate.words = norm(text).split(' ');
+        rstate.sentCount = 0;
+        rstate.changedAt = Date.now() - agoMs;
         const before = __sent.length;
         flushOnPause();
         ok(name, (__sent.length === before + 1) === wantSend,
            'sent=' + JSON.stringify(__sent.slice(before).map(function(p){ return p.text; })));
+        resetStream();
       }
       pauseCase('turbo', 350,  '오늘은 주일입니다 여러분', true,  '초고속: 0.35초 쉼이면 보낸다');
       pauseCase('fast',  350,  '오늘은 주일이에요 여러분', false, '빠름: 0.35초로는 아직 기다린다');
@@ -276,29 +282,32 @@ def run_host():
       pauseCase('slow',  1150, '말씀을 함께 읽겠습니다',     false, '여유: 1.15초로는 기다린다');
       pauseCase('slow',  1700, '은혜의 자리에 오신 것을',    true,  '여유: 1.7초면 보낸다');
       pauseCase('final', 5000, '문장이 끝날 때까지 기다립니다', false, '문장 끝: 짧게 멈춰도 보내지 않는다');
-      segs.clear();
+      resetStream();
       speedKey = 'fast'; applySpeedUi();
     })();
 
     // --- 14. 글자 수 기준도 단계마다 다르다 ---
     (function(){
-      // 구두점 경계가 14자 이하에 있으면 초고속은 그 자리에서 끊는다
+      function setPend(txt){ resetStream(); rstate.words = norm(txt).split(' '); rstate.sentCount = 0; rstate.changedAt = Date.now(); }
+      // 구두점 경계가 12자 안쪽에 있으면 초고속은 그 자리에서 끊는다
       speedKey = 'turbo'; applySpeedUi();
-      const s = { text: '하나님은 사랑이십니다. 우리를 구원하셨습니다. 이제 우리가', sent: '', changedAt: 0 };
+      setPend('하나님은 사랑이십니다. 우리를 구원하셨습니다. 이제 우리가');
       const before = __sent.length;
-      flushByLength(s);
-      const chunk = __sent.length > before ? __sent[__sent.length - 1].text : '';
-      ok('초고속: 14자 안쪽 경계에서 끊는다', chunk === '하나님은 사랑이십니다.', 'chunk=' + chunk);
+      flushByLength();
+      const chunk = __sent.length > before ? __sent[before].text : '';
+      ok('초고속: 문장 끝 경계에서 끊는다', chunk === '하나님은 사랑이십니다.', 'chunk=' + chunk);
       ok('초고속 조각은 상한 20자 이내', chunk.length <= SPEEDS.ko.turbo.hardChars, 'len=' + chunk.length);
+      ok('초고속은 이어서 다음 조각도 보낸다', __sent.length > before + 1 && __sent[before + 1].text === '우리를 구원하셨습니다.', JSON.stringify(__sent.slice(before).map(function(p){ return p.text; })));
       // 같은 문장을 여유(45자)로 두면 더 길게 붙여 보낸다
       speedKey = 'slow'; applySpeedUi();
-      const s2 = { text: '하나님은 사랑이십니다. 우리를 구원하셨습니다. 이제 우리가 그 사랑 안에 함께 살아가며 주님께 영광을', sent: '', changedAt: 0 };
+      setPend('하나님은 사랑이십니다. 우리를 구원하셨습니다. 이제 우리가 그 사랑 안에 함께 살아가며 주님께 영광을');
       const b2 = __sent.length;
-      flushByLength(s2);
-      const ch2 = __sent.length > b2 ? __sent[__sent.length - 1].text : '';
+      flushByLength();
+      const ch2 = __sent.length > b2 ? __sent[b2].text : '';
       ok('여유: 더 긴 조각으로 보낸다', ch2.length > chunk.length && ch2.length <= SPEEDS.ko.slow.hardChars,
          'len=' + ch2.length + ' chunk=' + ch2);
       speedKey = 'fast'; applySpeedUi();
+      resetStream();
     })();
 
     // --- 15. 방향 전환 안내 문구가 고른 단계를 보여 준다 ---
@@ -368,34 +377,50 @@ def run_host():
       ok('배지에 ping 상태 반영 함수 있음', typeof loadEngineStatus === 'function' && typeof showEngineStatus === 'function');
     })();
 
-    // --- 18. 크롬이 중간 결과를 새 인덱스로 처음부터 다시 보내도 같은 말을 중복 전송하지 않는다 (뭉침 방지) ---
+    // --- 18. 실제 main 방 기록 패턴 재현: 겹친 창·다시 보낸 창·긴 확정 ---
     (function(){
       setMode('ko2en'); speedKey = 'fast'; applySpeedUi();
-      rec = buildRecognition(); wantActive = true; rec.onstart(); segs.clear(); finalWatermark = -1; __sent.length = 0;
-      const steps = [
-        '26년 한 해 동안',
-        '26년 한 해 동안 종교인 성경 통독을 통해',
-        '26년 한 해 동안 종교인 성경 통독을 통해 온 교회가',
-        '26년 한 해 동안 종교인 성경 통독을 통해 온 교회가 말씀을 읽으며',
-        '26년 한 해 동안 종교인 성경 통독을 통해 온 교회가 말씀을 읽으며 하나님과 동행하게 하시니 감사합니다'
+      rec = buildRecognition(); wantActive = true; rec.onstart(); resetStream(); __sent.length = 0;
+      function feed(txt, isFinal){
+        rec.onresult({ resultIndex: 0, results: __mkResults([{ text: txt, final: !!isFinal }]) });
+      }
+      function idleFlush(){ rstate.changedAt = Date.now() - 5000; flushOnPause(); }
+      const W0 = '거리가 먼 그룹에서는 33%였는데 말씀을 적극적으로 읽고 믿고 살아가는 그룹에서는 55%가 저한테는 굉장히 중요하게 여깁니다 대답을 한 거예요 자이 통계에서 깨달을 수 있는 결론이';
+      feed(W0, false); idleFlush(); feed(W0, true); idleFlush();
+      const s1 = __sent.map(function(p){ return p.text; });
+      ok('긴 확정(100자, 마침표 없음)이 여러 조각으로 나뉜다', s1.length >= 2, JSON.stringify(s1));
+      ok('어떤 조각도 hardChars 이하', s1.every(function(t){ return t.length <= SPEEDS.ko.fast.hardChars; }), JSON.stringify(s1.map(function(t){ return t.length; })));
+      ok('나뉜 조각을 이어 붙이면 원문 그대로', s1.join(' ') === W0, s1.join(' '));
+      // 실제 기록의 꼬리 조각들: 창을 겹쳐 보내고, 줄였다 늘리고, '있느' → '있느냐' 로 이어진다
+      __sent.length = 0; resetStream();
+      const seqs = [
+        ['뭘까요 하나님 말씀을 귀하게 여기고', false],
+        ['뭘까요 하나님 말씀을 귀하게 여기고 가까이하는 신앙은요 내가', false],
+        ['어떠한 가치', false],
+        ['있느', true],
+        ['있느냐', true],
+        ['뭘까요 하나님 말씀을 귀하게 여기고 가까이하는 신앙은요 내가 어떠한 가치를 두고 살아가고', false],
+        ['뭘까요 하나님 말씀을 귀하게 여기고 가까이하는 신앙은요 내가 어떠한 가치를 두고 살아가고 있느냐', true]
       ];
-      steps.forEach(function(txt, idx){
-        const arr = __mkResults(steps.slice(0, idx).map(function(t){ return { text: t, final: true }; })
-                                         .concat([{ text: txt, final: true }]));
-        rec.onresult({ resultIndex: idx, results: arr });
+      seqs.forEach(function(it, k){
+        feed(it[0], it[1]);
+        if (k === 0 || k === 1) idleFlush();   // 실제 음성 흐름처럼 다음 창이 곧바로 이어짐
       });
+      idleFlush();
       const pieces = __sent.map(function(p){ return p.text; });
       const joined = pieces.join(' ');
-      ok('새 인덱스 누적 확정: 전체 문장이 한 번씩만 전송', joined === steps[steps.length - 1], 'joined=' + joined);
-      ok('전송 조각 1~5개(통째 반복 없음)', pieces.length >= 1 && pieces.length <= 5, JSON.stringify(pieces));
-      ok('머리말 중복 없음', joined.split('26년').length === 2, 'count=' + (joined.split('26년').length - 1));
-      wantActive = false; rec = null; segs.clear();
+      ok('창을 겹쳐 보내도 같은 말을 두 번 보내지 않는다', joined.indexOf('뭘까요 하나님') === joined.lastIndexOf('뭘까요 하나님'), 'joined=' + joined);
+      ok('단어 중간 조각(있느)을 따로 보내지 않는다', joined.indexOf('있느 ') < 0 && joined.indexOf('있느냐') >= 0, 'joined=' + joined);
+      ok('겹친 창의 모든 말이 빠지지 않고 한 번씩 들어간다',
+         joined === '뭘까요 하나님 말씀을 귀하게 여기고 가까이하는 신앙은요 내가 어떠한 가치를 두고 살아가고 있느냐', 'joined=' + joined);
+      ok('한 조각 30자 이하(빠름)', pieces.every(function(t){ return t.length <= SPEEDS.ko.fast.hardChars; }), JSON.stringify(pieces));
+      wantActive = false; rec = null; resetStream();
     })();
 
     // --- 19. 같은 인덱스 중간결과가 늘거나 앞 단어가 교정돼도 이미 보낸 부분은 다시 안 보낸다 ---
     (function(){
       setMode('ko2en'); speedKey = 'fast'; applySpeedUi();
-      rec = buildRecognition(); wantActive = true; rec.onstart(); segs.clear(); finalWatermark = -1; __sent.length = 0;
+      rec = buildRecognition(); wantActive = true; rec.onstart(); resetStream(); __sent.length = 0;
       function interim(txt){ rec.onresult({ resultIndex: 0, results: __mkResults([{ text: txt, final: false }]) }); }
       interim('젊었을 때는요 밥심으로 살고 나이가 들면 약심으로 산다고들 합니다 건강하십니까 여러분');
       const first = __sent.map(function(p){ return p.text; }).join(' ');
@@ -405,7 +430,7 @@ def run_host():
       ok('교정 반복에도 같은 머리말을 다시 보내지 않는다',
          (after.split('젊었을').length - 1) <= (first.split('젊었을').length - 1) + 1, 'first=' + first + ' | after=' + after);
       ok('전체 재전송 없음', after.length < 160, 'len=' + after.length);
-      wantActive = false; rec = null; segs.clear();
+      wantActive = false; rec = null; resetStream();
     })();
 
     // --- 20. 긴 글은 문장 단위로 나눠 각각 따로 보낸다 ---
@@ -468,14 +493,14 @@ def run_host():
       const stuck2 = rec;
       wantActive = true; starting = true; startingAt = Date.now() - 20000; recStartedAt = Date.now(); lastResultAt = Date.now();
       ok('onstart 지연도 워치독이 복구', watchdogCheck(Date.now()) === true && rec !== stuck2);
-      wantActive = false; rec = null; segs.clear();
+      wantActive = false; rec = null; resetStream();
       setTimeout = oldST; clearTimeout = oldCT;
     })();
 
     // --- 22. 크롬이 결과 배열을 새로 시작(인덱스 재사용)해도 새 결과를 건너뛰지 않는다 ---
     (function(){
       setMode('ko2en'); speedKey = 'fast'; applySpeedUi();
-      rec = buildRecognition(); wantActive = true; rec.onstart(); segs.clear(); finalWatermark = -1; __sent.length = 0;
+      rec = buildRecognition(); wantActive = true; rec.onstart(); resetStream(); __sent.length = 0;
       rec.onresult({ resultIndex: 0, results: __mkResults([{ text: '첫 번째 문장입니다 여러분', final: true }]) });
       rec.onresult({ resultIndex: 1, results: __mkResults([{ text: '첫 번째 문장입니다 여러분', final: true }, { text: '두 번째 문장입니다 여러분', final: true }]) });
       const before = __sent.length;
@@ -483,7 +508,80 @@ def run_host():
       rec.onresult({ resultIndex: 0, results: __mkResults([{ text: '세 번째 새 문장이 시작됩니다', final: true }]) });
       ok('결과 배열이 되감겨도 새 문장을 보낸다', __sent.length === before + 1 && __sent[__sent.length - 1].text === '세 번째 새 문장이 시작됩니다',
          JSON.stringify(__sent.map(function(p){ return p.text; })));
-      wantActive = false; rec = null; segs.clear();
+      ok('되감긴 배열에서도 앞 문장을 다시 보내지 않는다', __sent.map(function(p){ return p.text; }).join(' ').split('첫 번째 문장입니다 여러분').length === 2,
+         JSON.stringify(__sent.map(function(p){ return p.text; })));
+      wantActive = false; rec = null; resetStream();
+    })();
+
+    // --- 23. 크롬 창이 줄거나/다시 늘거나/교체돼도 보낼 말을 잃지 않는다(스킵 방지) ---
+    (function(){
+      setMode('ko2en'); speedKey = 'slow'; applySpeedUi();   // 쉼 1.6초: 창이 줄었다 늘었다 하는 동안 아무것도 안 나가게
+      rec = buildRecognition(); wantActive = true; rec.onstart(); resetStream(); __sent.length = 0;
+      function feed(txt, isFinal){ rec.onresult({ resultIndex: 0, results: __mkResults([{ text: txt, final: !!isFinal }]) }); }
+      feed('성도인 우리가 어떻게든 기회를 만들어서', false);
+      // 크롬이 갑자기 짧은 창만 다시 보낸다(예전 코드는 이때 뒤쪽 말을 잃었다)
+      feed('어떻게든 기회를', false);
+      // 다시 앞부터 늘어난 창
+      feed('성도인 우리가 어떻게든 기회를 만들어서 성경을 읽고 묵상하는', false);
+      // 한 번 더 같은 창(중복)
+      feed('성도인 우리가 어떻게든 기회를 만들어서 성경을 읽고 묵상하는', false);
+      feed('성도인 우리가 어떻게든 기회를 만들어서 성경을 읽고 묵상하는 목적이', true);
+      flushAll();
+      const joined = __sent.map(function(p){ return p.text; }).join(' ');
+      ok('창이 줄었다 늘어도 말을 잃지 않는다',
+         joined === '성도인 우리가 어떻게든 기회를 만들어서 성경을 읽고 묵상하는 목적이', 'joined=' + joined);
+      ok('줄어든 창을 다시 보낼 때 같은 말을 반복하지 않는다', joined.split('성도인 우리가').length === 2, 'joined=' + joined);
+      wantActive = false; rec = null; resetStream(); speedKey = 'fast'; applySpeedUi();
+    })();
+
+    // --- 24. 짧은 조각('솟는', '통해 가지고')은 다음 창과 이어 붙여 단어 중간에서 잘리지 않는다 ---
+    (function(){
+      setMode('ko2en'); speedKey = 'fast'; applySpeedUi();
+      rec = buildRecognition(); wantActive = true; rec.onstart(); resetStream(); __sent.length = 0;
+      function feed(txt, isFinal){ rec.onresult({ resultIndex: 0, results: __mkResults([{ text: txt, final: !!isFinal }]) }); }
+      feed('그 말씀으로 나 자신을 바라보는 눈을 열어가는 시간이 되기를 한번 소망해 보는 거죠 그래서 2027년도부터', true);
+      feed('솟는', true);
+      feed('그 말씀으로 나 자신을 바라보는 눈을 열어가는 시간이 되기를 한번 소망해 보는 거죠 그래서 2027년도부터 우리 교회는요 날마다 솟는 샘물이 나는 큐티', false);
+      feed('을 열어 주셨다면 내년도 이제 곧 다가올 2027년도에는요', true);
+      feed('을 열어 주셨다면 내년도 이제 곧 다가올 2027년도에는요', true);
+      flushAll();
+      const joined = __sent.map(function(p){ return p.text; }).join(' ');
+      ok('짧은 조각이 꼬리에 붙어 한 번만 나온다', joined.split('솟는').length === 2, 'joined=' + joined);
+      ok('같은 확정 창을 여러 번 보내도 한 번만 나온다', joined.split('을 열어 주셨다면').length === 2, 'joined=' + joined);
+      ok('모든 말이 순서대로 들어간다',
+         joined === '그 말씀으로 나 자신을 바라보는 눈을 열어가는 시간이 되기를 한번 소망해 보는 거죠 그래서 2027년도부터 우리 교회는요 날마다 솟는 샘물이 나는 큐티 을 열어 주셨다면 내년도 이제 곧 다가올 2027년도에는요', 'joined=' + joined);
+      wantActive = false; rec = null; resetStream();
+    })();
+
+    // --- 25. 대기열은 평소에 문장을 버리지 않는다(480자 넘어도 유지, 6000자 비상 상한만) ---
+    (function(){
+      queue.length = 0;
+      for (let k = 0; k < 20; k++) queue.push({ action: 'translate', text: '대기 중인 문장 스무 개가 여기 들어갑니다 ' + k, src: 'ko', tgt: 'en' });
+      trimBacklog();
+      ok('480자 넘어도 문장을 버리지 않는다', queue.length === 20, 'q=' + queue.length);
+      for (let k = 0; k < 300; k++) queue.push({ action: 'translate', text: '아주 긴 비상 대기 문장이 여기에 계속 쌓입니다 정말입니다', src: 'ko', tgt: 'en' });
+      trimBacklog();
+      ok('비상 상한(6000자)을 넘으면 그때만 오래된 것부터 정리', queue.length > 0 && queue.length < 320, 'q=' + queue.length);
+      queue.length = 0; pumping = false;
+    })();
+
+    // --- 26. 마침표 없는 긴 한국어 글도 자연 경계에서 여러 조각으로 나뉜다 ---
+    (function(){
+      setMode('ko2en'); __sent.length = 0;
+      const long = '거리가 먼 그룹에서는 33%였는데 말씀을 적극적으로 읽고 믿고 살아가는 그룹에서는 55%가 저한테는 굉장히 중요하게 여깁니다 대답을 한 거예요 자이 통계에서 깨달을 수 있는 결론이 뭘까요 하나님 말씀을 귀하게 여기고 가까이하는 신앙은요 내가 어떠한 가치를 두고 살아가고 있느냐';
+      const parts = splitLongText(long);
+      ok('마침표 없는 긴 글도 여러 조각으로 나뉜다', parts.length >= 3, JSON.stringify(parts));
+      ok('각 조각 48자 이하', parts.every(function(t){ return t.length <= FLUSH_HARD_CHARS; }), JSON.stringify(parts.map(function(t){ return t.length; })));
+      ok('나눈 조각 이어 붙이면 원문 그대로', parts.join(' ') === long);
+      ok('조각이 어절 경계에서 끝난다(단어 중간 잘림 없음)', parts.every(function(t){ return long.indexOf(t) >= 0; }));
+      sendChunk(long);
+      ok('sendChunk 도 같은 조각으로 보낸다', __sent.length === parts.length, 'sent=' + __sent.length + ' parts=' + parts.length);
+    })();
+
+    // --- 27. 방송실 화면 버전 표기 ---
+    (function(){
+      ok('버전 상수 v5.3', HOST_VERSION === 'v5.3', HOST_VERSION);
+      ok('헤더 버전 배지 존재', !!document.getElementById('verBadge'));
     })();
 
     __out.join('\n');
@@ -662,11 +760,12 @@ def run_static():
     ok('ping 으로 엔진 상태 확인', "?api=ping" in host and 'loadEngineStatus' in host and 'openaiConfigured' in host)
     ok('배지 문구 OpenAI 설교 통역 / 무료 번역', 'OpenAI 설교 통역' in host and '무료 번역' in host)
     ok('번역 타임아웃 8000ms', 'TRANSLATE_TIMEOUT_MS = 8000' in host)
-    ok('대기열 적체 방지 상한', 'QUEUE_MAX_CHARS = 480' in host and 'trimBacklog' in host)
+    ok('대기열 비상 상한 유지', 'QUEUE_MAX_CHARS = 6000' in host and 'trimBacklog' in host)
     ok('음성 인식 워치독', 'watchdogCheck' in host and 'WATCHDOG_SILENCE_MS = 20000' in host and 'WATCHDOG_MAX_SESSION_MS' in host)
-    ok('짧은 토막만 병합(뭉침 방지)', 'MERGE_FRAGMENT_MAX = 15' in host and 'MERGE_MAX_CHARS = 36' in host and 'takeNextItem' in host)
-    ok('긴 글 문장 단위 분할', 'splitLongText' in host and 'LONG_SPLIT_CHARS = 64' in host)
-    ok('인식 텍스트 이어짐 판별(중복 전송 방지)', 'acceptText' in host and 'textRelated' in host and 'sentCoverageEnd' in host)
+    ok('대기열 문장 병합 없음(뭉침 방지)', 'MERGE_FRAGMENT_MAX' not in host and 'takeNextItem' in host)
+    ok('긴 글 문장·어미 단위 분할', 'splitLongText' in host and 'LONG_SPLIT_CHARS = 64' in host and 'splitWordsToChunks' in host)
+    ok('인식 텍스트 단어 누적·겹침 정렬(중복·스킵 방지)', 'mergeHypothesis' in host and 'alignWords' in host and 'wordNear' in host and 'heldWords' in host)
+    ok('방송실 화면 버전 표기', 'HOST_VERSION' in host and 'id="verBadge"' in host and "HOST_VERSION = 'v5.3'" in host)
     ok('인식기 재생성 복구', 'rebuildRecognition' in host and 'restartFails' in host)
     ok('재시작 상태 점 CSS', '.pulse.conn' in host and "setState('conn'" in host)
     ok('pump 예외에도 풀림(try/finally)', 'finally {' in host and 'pumping = false' in host)
@@ -733,29 +832,27 @@ const __steps = [];
 globalThis.__steps = __steps;
 const T = function(text){ return { action: 'translate', text: text, src: 'ko', tgt: 'en' }; };
 
-// 1) 보통 문장은 합치지 않고, 아주 짧은 토막끼리만 합친다 (뭉침 방지)
+// 1) 대기열은 병합하지 않고 보낸 순서 그대로 하나씩 보낸다 (말풍선 뭉침 방지)
 __steps.push(function(){ enqueue(T('첫 번째로 긴 문장이 여기에 들어옵니다')); });
 __steps.push(function(){
   enqueue(T('감사합니다'));
   enqueue(T('아멘'));
   enqueue(T('두 번째 문장은 보통 길이의 문장입니다'));
-  enqueue(T('그리고'));
-  enqueue(T('끝까지'));
 });
 __steps.push(function(){
   ok('첫 요청은 첫 문장', __calls.length === 1 && __calls[0].text === '첫 번째로 긴 문장이 여기에 들어옵니다');
   __release(1);
 });
 __steps.push(function(){
-  ok('두 번째 요청: 짧은 토막끼리만 합침', __calls.length === 2 && __calls[1].text === '감사합니다 아멘', JSON.stringify(__calls.map(function(c){ return c.text; })));
+  ok('두 번째 요청: 짧은 토막도 합치지 않고 그대로', __calls.length === 2 && __calls[1].text === '감사합니다', JSON.stringify(__calls.map(function(c){ return c.text; })));
   __release(1);
 });
 __steps.push(function(){
-  ok('세 번째 요청: 보통 문장은 따로(합치지 않음)', __calls.length === 3 && __calls[2].text === '두 번째 문장은 보통 길이의 문장입니다', JSON.stringify(__calls.map(function(c){ return c.text; })));
+  ok('세 번째 요청: 다음 토막도 그대로', __calls.length === 3 && __calls[2].text === '아멘', JSON.stringify(__calls.map(function(c){ return c.text; })));
   __release(1);
 });
 __steps.push(function(){
-  ok('네 번째 요청: 토막 둘 합침', __calls.length === 4 && __calls[3].text === '그리고 끝까지', JSON.stringify(__calls.map(function(c){ return c.text; })));
+  ok('네 번째 요청: 보통 문장은 따로', __calls.length === 4 && __calls[3].text === '두 번째 문장은 보통 길이의 문장입니다', JSON.stringify(__calls.map(function(c){ return c.text; })));
   __release(1);
 });
 __steps.push(function(){
@@ -840,7 +937,7 @@ globalThis.__step = function(){
 
 
 def run_async():
-    """pump() 의 비동기 동작(병합 최소화·실패 후 계속·예외에도 안 멈춤)을 quickjs 로 검증."""
+    """pump() 의 비동기 동작(병합 없음·실패 후 계속·예외에도 안 멈춤)을 quickjs 로 검증."""
     src = script_of(ROOT / 'host.html', 'KYSPC 실시간 통역 · 방송실 화면')
     ctx = quickjs.Context()
     try:

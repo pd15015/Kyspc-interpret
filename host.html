@@ -23,7 +23,9 @@
   header .engine.openai{background:#17382c;border-color:#2a6b50;color:#8af0c4}
   header .engine.google{background:#1d2a49;border-color:var(--line);color:#cfe0ff}
   header .engine.off{background:#3a2230;border-color:#5a3040;color:#ffb3c4}
-  @media (max-width:640px){header{flex-wrap:wrap;row-gap:6px}header .brand-logo{height:26px}header .who{font-size:11px}header .engine{font-size:11px;padding:4px 9px}}
+  header .ver{font-size:11px;font-weight:800;letter-spacing:.3px;border-radius:999px;padding:4px 9px;white-space:nowrap;
+    border:1px solid var(--line);background:#0e1729;color:#8ea4cc;margin-left:8px}
+  @media (max-width:640px){header{flex-wrap:wrap;row-gap:6px}header .brand-logo{height:26px}header .who{font-size:11px}header .engine{font-size:11px;padding:4px 9px}header .ver{font-size:10px;padding:3px 7px}}
   .wrap{padding:18px 20px 60px;max-width:1400px;margin:0 auto}
   .grid{display:grid;grid-template-columns:340px 1fr;gap:18px;align-items:start}
   @media (max-width:900px){.grid{grid-template-columns:1fr}}
@@ -138,6 +140,7 @@
   <img class="brand-logo" src="assets/kyspc-logo.png" alt="코이노스영생장로교회 KYSPC" width="644" height="163">
   <h1>KYSPC 실시간 통역 · 방송실</h1>
   <span class="who" id="whoLine">pd@kychurch.com · Google Speech + Translate</span>
+  <span class="ver" id="verBadge" title="방송실 화면 버전 — 새로고침하면 새 버전이 적용됩니다">v5.3</span>
   <span class="engine" id="engineBadge" title="번역 엔진 확인 중">번역 엔진 확인 중…</span>
 </header>
 
@@ -265,6 +268,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
    ============================================================ */
 const API_BASE = 'https://script.google.com/macros/s/AKfycbwdJl2iOykcH8dQ_9s4IGhTK5fs4AaRTd8uwjLfhlI2wfwEI7cjvhr7mXuZlX7dM_IkKA/exec';
 const DEFAULT_LISTEN_BASE = 'https://pd15015.github.io/Kyspc-interpret/';
+const HOST_VERSION = 'v5.3';   // 방송실 화면 버전(헤더 배지에 표시 — 새로고침 후 이 값이 바뀌었는지 눈으로 확인)
 
 const $ = (id) => document.getElementById(id);
 const pinInput = $('pinInput'), gateError = $('gateError'), gate = $('gate'), app = $('app');
@@ -324,6 +328,8 @@ async function tryPin(pin) {
 async function enterApp() {
   gate.style.display = 'none';
   app.style.display = '';
+  const vb = $('verBadge');
+  if (vb) { vb.textContent = HOST_VERSION; vb.title = '방송실 화면 ' + HOST_VERSION + ' — 새로고침하면 새 버전이 적용됩니다'; }
   roomInput.value = ROOM;
   buildQr();
   applyModeUi();
@@ -509,12 +515,18 @@ async function loadEngineStatus() {
 }
 
 /* ---------------- 전송 큐 ---------------- */
-const MERGE_FRAGMENT_MAX = 15;    // 이보다 짧은 토막("감사합니다" 등)만 이웃 조각과 합친다
-const MERGE_MAX_CHARS = 36;       // 합친 조각의 최대 글자 수(예전 220 → 말풍선이 뭉치지 않게)
-const QUEUE_MAX_CHARS = 480;      // 대기 중인 미전송 번역 글자 상한(넘으면 오래된 조각부터 버린다)
-const TRANSLATE_TIMEOUT_MS = 8000; // 개별 번역 요청 타임아웃(이전 25초 → 8초: 한 건이 늘어져 전체가 멈추지 않게)
-const LONG_SPLIT_CHARS = 64;      // 한 조각이 이보다 길면 문장 단위로 나눠 따로 보낸다(말풍선 뭉침 방지)
-const MAX_SENTENCE_CHARS = 100;   // 한 문장이 이보다 길면 쉼표·어절에서 다시 나눈다
+const QUEUE_MAX_CHARS = 6000;      // 비상 상한(평소에는 문장을 버리지 않는다 — 적체는 짧게 끊어 보내기로 막는다)
+const TRANSLATE_TIMEOUT_MS = 8000; // 개별 번역 요청 타임아웃(한 건이 늘어져 전체가 멈추지 않게)
+const LONG_SPLIT_CHARS = 64;       // 수동 입력 등 긴 글을 문장 단위로 나눌 기준
+const CHUNK_SOFT_CHARS = 34;       // 말하는 중 길게 끊을 때의 목표 글자 수(자연 경계 우선)
+const CHUNK_HARD_CHARS = 46;       // 자연 경계가 없을 때 어절 경계로 끊는 최대 글자 수
+const FLUSH_SOFT_CHARS = 36;       // 쉼·확정으로 한꺼번에 보낼 때 한 말풍선 목표
+const FLUSH_HARD_CHARS = 48;       // 쉼·확정으로 한꺼번에 보낼 때 한 말풍선 최대
+const MIN_FINAL_CHARS = 4;         // 확정이 와도 이보다 짧은 토막('있느','읽' 등)은 다음 말과 이어 붙게 잠시 기다린다
+const FINAL_GRACE_MS = 1300;       // 짧은 확정 토막을 기다려 주는 시간
+const SHORT_WINDOW_WORDS = 2;      // 이보다 짧은 인식 창은 다음 창을 보고 이어 붙인다(단어 중간 조각 방지)
+const LOOKBACK_WORDS = 120;        // 크롬이 다시 보낸 창을 대조할 최근 단어 수
+const STREAM_MAX_WORDS = 600;      // 누적 단어 보관 상한(넘으면 오래된 것부터 정리)
 const queue = [];
 let pumping = false;
 
@@ -523,8 +535,7 @@ function enqueue(payload) {
   pump();
 }
 
-/* 긴 글은 마침표·물음표·느낌표 등 문장 끝에서 나눠 각각 따로 번역·표시한다.
-   (한 번에 긴 텍스트가 들어와도 성도 화면에 한 말풍선으로 뭉치지 않게) */
+/* 아주 긴 수동 입력 등은 문장 부호 → 어미/어절 경계 순으로 나눠 각각 따로 보낸다. */
 function splitLongText(text) {
   text = norm(text);
   if (!text) return [];
@@ -534,19 +545,15 @@ function splitLongText(text) {
   for (let k = 0; k < sents.length; k++) {
     let s = norm(sents[k]);
     if (!s) continue;
-    while (s.length > MAX_SENTENCE_CHARS) {
-      let cut = s.lastIndexOf(',', MAX_SENTENCE_CHARS);
-      if (cut < 30) cut = s.lastIndexOf(' ', MAX_SENTENCE_CHARS);
-      if (cut < 20) break;
-      out.push(s.slice(0, cut + (s.charAt(cut) === ',' ? 1 : 0)).trim());
-      s = s.slice(cut + 1).trim();
-    }
-    if (s) out.push(s);
+    if (s.length <= LONG_SPLIT_CHARS) { out.push(s); continue; }
+    const parts = splitWordsToChunks(s.split(' '), CHUNK_SOFT_CHARS, CHUNK_HARD_CHARS);
+    for (let p = 0; p < parts.length; p++) if (parts[p]) out.push(parts[p]);
   }
   return out.length ? out : [text];
 }
 
-/* 적체 방지: 대기 중인 글자가 상한을 넘으면 오래된 조각부터 버리고 최신 발화를 우선한다. */
+/* 비상 상한: 대기 중인 글자가 상한(6000자)을 넘을 때만 오래된 조각부터 정리한다.
+   평소(설교 한두 문장 밀림)에는 아무것도 버리지 않는다. */
 function trimBacklog() {
   let pending = 0;
   for (let k = 0; k < queue.length; k++) pending += norm(queue[k] && queue[k].text || '').length + 1;
@@ -557,18 +564,9 @@ function trimBacklog() {
   }
 }
 
-/* 대기열 맨 앞 조각을 꺼낸다. 아주 짧은 토막(15자 이하)끼리만 합치고, 보통 문장은 그대로 따로 보낸다. */
+/* 대기열은 보낸 순서 그대로 하나씩 보낸다(병합하지 않는다 — 말풍선이 뭉치지 않게). */
 function takeNextItem() {
-  let item = queue.shift();
-  while (item && item.action === 'translate' && queue.length &&
-         norm(item.text).length <= MERGE_FRAGMENT_MAX &&
-         norm(queue[0].text || '').length <= MERGE_FRAGMENT_MAX &&
-         queue[0].action === 'translate' && queue[0].src === item.src && queue[0].tgt === item.tgt &&
-         norm(item.text).length + 1 + norm(queue[0].text).length <= MERGE_MAX_CHARS) {
-    const next = queue.shift();
-    item = Object.assign({}, item, { text: norm(item.text + ' ' + next.text) });
-  }
-  return item;
+  return queue.shift();
 }
 
 async function pump() {
@@ -705,6 +703,7 @@ function setMode(key) {
   if (rec) rec.lang = m.rec;                  // 다음 시작부터 새 언어로 듣는다
   if (wantActive) {
     flushAll();                                // 바꾸기 전에 남은 말은 보낸다
+    resetStream();
     setState('live', m.name + ' 모드로 전환 · 끊어 읽기 ' + speedLabel() + ' — 다시 연결 중…');
     try { rec.stop(); } catch (e) {}           // onend 에서 새 언어로 자동 재시작
   } else {
@@ -715,11 +714,15 @@ document.querySelectorAll('.modebtn').forEach((b) => {
   b.addEventListener('click', () => setMode(b.dataset.mode));
 });
 
-/* ---- 진행 중인 문장 상태 ---- */
-const segs = new Map();     // 지금 듣는 발화 한 덩어리(CUR_SEG_KEY) → { text, sent, changedAt }
-const CUR_SEG_KEY = 'cur';
+/* ---- 듣고 있는 말 추적 (단어 단위 누적) ----
+   크롬은 같은 발화를 '창(window)' 단위로 조금씩 다르게 보낸다: 앞을 잘라 보내기도 하고,
+   같은 말을 새 인덱스로 처음부터 다시 보내기도 하며, 앞 단어를 고치거나 줄이기도 한다.
+   그래서 통째로 갈아 끼우지 않고 단어 배열(rstate.words)에 한 번만 쌓고,
+   이미 보낸 단어(rstate.sentCount)는 절대 다시 보내지 않는다.
+   → 겹쳐 보내도 중복(뭉침)이 없고, 창이 줄거나 바뀌어도 아직 안 보낸 말(스킵)을 잃지 않는다. */
+const rstate = { words: [], sentCount: 0, changedAt: 0, finalPending: false };
+let heldWords = [];         // 아직 확인되지 않은 짧은 조각('있느','솟는' 등) — 다음 창을 보고 이어 붙인다
 let lastSent = { text: '', at: 0 };
-let finalWatermark = -1;    // 이미 처리한 확정 결과 인덱스 (같은 확정을 두 번 보내지 않게)
 
 function setErr(msg) { errBox.textContent = msg || ''; }
 
@@ -735,11 +738,25 @@ function showLiveKo(text) {
 
 function norm(s) { return String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); }
 
-/* 두 단어가 같은 단어로 볼 수 있는지: 완전히 같거나, 한 글자만 다른 철자 교정(예: 전교인 ↔ 종교인) */
+function resetStream() {
+  rstate.words = [];
+  rstate.sentCount = 0;
+  rstate.changedAt = 0;
+  rstate.finalPending = false;
+  heldWords = [];
+}
+
+/* 두 단어가 같은 단어로 볼 수 있는지:
+   완전히 같거나, 한국어에서 한쪽이 다른 쪽의 앞부분(미완성 인식: 있느→있느냐, 그리→그리스도를)이거나,
+   한 글자만 다른 철자 교정(전교인 ↔ 종교인). */
 function wordNear(a, b) {
   if (a === b) return true;
   const la = a.length, lb = b.length;
-  if (Math.min(la, lb) < 3 || Math.abs(la - lb) > 1) return false;
+  if (!la || !lb) return false;
+  if (Math.min(la, lb) >= 2 && /[가-힣]/.test(a) && /[가-힣]/.test(b)) {
+    if (la <= lb ? b.indexOf(a) === 0 : a.indexOf(b) === 0) return true;
+  }
+  if (Math.min(la, lb) < 2 || Math.abs(la - lb) > 1) return false;
   let i = 0, j = 0, diff = 0;
   while (i < la && j < lb) {
     if (a.charAt(i) === b.charAt(j)) { i++; j++; continue; }
@@ -751,77 +768,149 @@ function wordNear(a, b) {
   return diff <= 1;
 }
 
-/* 단어 배열 두 개의 최장 공통 부분수열(LCS) 길이.
-   wantLast=true 이면 cur 쪽에서 마지막으로 맞는 단어의 위치도 함께 돌려준다. */
-function wordLcs(cw, sw, wantLast) {
-  const n = Math.min(cw.length, 120), m = Math.min(sw.length, 120);
+/* T(최근 누적 단어)와 W(새 인식 창)를 단어 단위로 정렬해 맞는 자리 쌍([T index, W index])을 돌려준다. */
+function alignWords(T, W) {
+  const n = T.length, m = W.length;
+  if (!n || !m) return [];
   const dp = [];
   for (let i = 0; i <= n; i++) dp.push(new Array(m + 1).fill(0));
   for (let i = 1; i <= n; i++) {
     for (let j = 1; j <= m; j++) {
-      dp[i][j] = wordNear(cw[i - 1], sw[j - 1])
+      dp[i][j] = wordNear(T[i - 1], W[j - 1])
         ? dp[i - 1][j - 1] + 1
         : Math.max(dp[i - 1][j], dp[i][j - 1]);
     }
   }
-  const matches = n && m ? dp[n][m] : 0;
-  if (!wantLast) return matches;
-  let i = n, j = m, lastCur = -1;
+  const pairs = [];
+  let i = n, j = m;
   while (i > 0 && j > 0) {
-    if (wordNear(cw[i - 1], sw[j - 1]) && dp[i][j] === dp[i - 1][j - 1] + 1) { lastCur = i - 1; break; }
-    if (dp[i - 1][j] >= dp[i][j - 1]) i--; else j--;
+    if (wordNear(T[i - 1], W[j - 1]) && dp[i][j] === dp[i - 1][j - 1] + 1) {
+      pairs.push([i - 1, j - 1]); i--; j--;
+    } else if (dp[i - 1][j] >= dp[i][j - 1]) i--; else j--;
   }
-  return { matches: matches, lastCur: lastCur };
+  pairs.reverse();
+  return pairs;
 }
 
-/* 새로 들어온 인식 텍스트가 지금 듣고 있던 발화의 이어짐/교정인지 판단한다.
-   (크롬이 결과 인덱스를 새로 붙이며 같은 말을 처음부터 다시 보내도 새 발화로 착각하지 않게) */
-function textRelated(a, b) {
-  a = norm(a); b = norm(b);
-  if (!a || !b) return false;
-  if (a === b) return true;
-  if (a.indexOf(b) === 0 || b.indexOf(a) === 0) return true;
-  const aw = a.split(' '), bw = b.split(' ');
-  const minLen = Math.min(aw.length, bw.length);
-  if (minLen < 2) return false;
-  const lcs = wordLcs(aw, bw, false);
-  return lcs >= Math.max(2, Math.ceil(minLen * 0.5));
+/* W 안에 held 조각이 (단어 순서대로) 들어 있는지 — 들어 있으면 held 는 미완성 중간 가설이었다. */
+function wordsContainAll(W, held) {
+  if (!held.length) return false;
+  let h = 0;
+  for (let j = 0; j < W.length && h < held.length; j++) {
+    if (wordNear(W[j], held[h])) h++;
+  }
+  return h >= held.length;
 }
 
-/* 이미 보낸 부분(sent)이 cur 의 어디까지인지(글자 위치) 찾는다.
-   크롬이 앞 단어를 살짝 고치면(예: 전교인→종교인) 단어 LCS 로 정렬해 뒤엣것만 남긴다. */
-function sentCoverageEnd(cur, sent) {
-  cur = norm(cur); sent = norm(sent);
-  if (!sent) return 0;
-  if (cur.indexOf(sent) === 0) return sent.length;
-  const cw = cur.split(' '), sw = sent.split(' ');
-  const m = Math.min(sw.length, 120);
-  if (!cw.length || !m) return 0;
-  const r = wordLcs(cw, sw, true);
-  if (r.matches < Math.max(1, Math.ceil(m * 0.5))) return 0;   // 관련이 적으면 아무것도 보낸 것으로 보지 않는다
-  if (r.lastCur < 0) return 0;
-  let off = 0;
-  for (let k = 0; k <= r.lastCur && k < cw.length; k++) off += cw[k].length + (k < r.lastCur ? 1 : 0);
-  return Math.min(off, cur.length);
+/* W 가 held 를 이어 받은(교정 포함) 새 가설인지: 앞부분이 단어별로 겹치고 W 가 더 길거나 같다. */
+function wordsExtend(held, W) {
+  if (!held.length || !W.length) return false;
+  if (W.length < held.length) return false;
+  for (let k = 0; k < held.length; k++) {
+    if (!wordNear(held[k], W[k])) return false;
+  }
+  return true;
 }
 
-/* 이미 보낸 부분(sent)을 뺀 나머지. */
-function unsentPart(cur, sent) {
-  cur = norm(cur); sent = norm(sent);
-  if (!sent) return cur;
-  if (cur === sent) return '';
-  const end = sentCoverageEnd(cur, sent);
-  if (end <= 0) return cur;
-  if (end >= cur.length) return '';
-  return cur.slice(end).trim();
+/* 보류 중인 짧은 조각을 누적 열에 확정해 넣는다. */
+function commitHeld() {
+  if (!heldWords.length) return 0;
+  const W = heldWords; heldWords = [];
+  for (let q = 0; q < W.length; q++) rstate.words.push(W[q]);
+  rstate.changedAt = Date.now();
+  rstate.finalPending = false;
+  trimStream();
+  return W.length;
 }
 
-/* 끊어도 자연스러운 자리(어미·조사 뒤, 쉼표·마침표 뒤).
-   마지막 단어는 크롬이 아직 고칠 수 있어 후보에서 뺀다.
-   '고자·지만' 처럼 뒤에 서술어가 붙어야 하는 어미는 넣지 않는다(문장이 토막 난다).
-   영어는 어미가 없으니 마침표·쉼표 자리에서만 끊고, 나머지는 공백(단어) 경계를 썼다. */
-const CUT_END_KO = /(다|요|죠|네|까|고|며|서|면|데)$/;
-const CUT_PUNCT = /[.,;:!?…~"'”’)]$/;
+/* 누적 단어열이 너무 길어지면 오래된 것부터 버린다(최근 겹침 비교에는 영향 없음). */
+function trimStream() {
+  const S = rstate.words;
+  if (S.length <= STREAM_MAX_WORDS) return;
+  const drop = S.length - Math.floor(STREAM_MAX_WORDS * 0.7);
+  S.splice(0, drop);
+  rstate.sentCount = Math.max(0, rstate.sentCount - drop);
+}
+
+function pendingWords() { return rstate.words.slice(rstate.sentCount); }
+function pendingText() { return rstate.words.slice(rstate.sentCount).join(' '); }
+
+/* 새로 들어온 인식 창(txt)을 누적 단어열과 맞춰, 새로 늘어난 꼬리만 붙인다.
+   돌려주는 값: { added: 새로 붙인 단어 수 } */
+function mergeHypothesis(txt, now) {
+  txt = norm(txt);
+  const W = txt ? txt.split(' ') : [];
+  if (!W.length) return { added: 0 };
+  const S = rstate.words;
+
+  // 1) 이 창이 지금까지 쌓은 말(S)과 겹치는지 먼저 본다.
+  const T0 = Math.max(0, S.length - LOOKBACK_WORDS);
+  const T = S.slice(T0);
+  const rawPairs = alignWords(T, W);
+  const pairs = [];
+  for (let q = 0; q < rawPairs.length; q++) pairs.push([rawPairs[q][0] + T0, rawPairs[q][1]]);
+
+  // 의미 있는 겹침인지: 단어 2개 이상이 맞거나, 창이 1단어이고 정확히 맞을 때만.
+  const meaningful = pairs.length >= Math.min(2, W.length) && pairs.length >= 1;
+
+  // 2) 직전의 짧은 조각(held)은 이 창을 보고 판단한다.
+  if (heldWords.length) {
+    if (wordsContainAll(W, heldWords) || wordsExtend(heldWords, W)) {
+      heldWords = [];                  // 미완성 중간 가설이었거나 이어 붙는 창 → held 는 버리고 W 로 처리
+    } else if (!meaningful) {
+      commitHeld();                    // S 와도 무관한 새 말 → held 를 확정해 넣고 W 를 이어서 처리
+    }
+    // W 가 S 와 이어지는 같은 발화의 창이면 held 는 이 발화의 꼬리 후보로 계속 보류한다.
+  }
+
+  if (!meaningful) {
+    // 3) 꼬리와 겹치는 곳이 없으면 새 발화. 단, 아주 짧은 창은 다음 창과 이어 붙게 보류한다.
+    if (W.length <= SHORT_WINDOW_WORDS) { heldWords = W.slice(); return { added: 0, held: true }; }
+    for (let q = 0; q < W.length; q++) S.push(W[q]);
+    rstate.changedAt = now;
+    rstate.finalPending = false;
+    trimStream();
+    flushByLength();
+    return { added: W.length };
+  }
+
+  // 2) 아직 안 보낸 꼬리에서는 단어 자체가 바뀐 교정(예: '가치' → '가치를', 한 글자 수정)도 그대로 반영하고,
+  //    맞은 구간 '사이'에서 바뀐 같은 길이 교정도 반영한다. 이미 보낸 말은 되돌리지 않는다.
+  for (let q = 0; q < pairs.length; q++) {
+    const si = pairs[q][0], wi = pairs[q][1];
+    if (si >= rstate.sentCount && S[si] !== W[wi]) S[si] = W[wi];
+  }
+  for (let q = pairs.length - 1; q >= 1; q--) {
+    const sa = pairs[q - 1][0], wa = pairs[q - 1][1], sb = pairs[q][0], wb = pairs[q][1];
+    if (sa + 1 < rstate.sentCount) continue;
+    const gapS = sb - sa - 1, gapW = wb - wa - 1;
+    if (gapS === 0 && gapW === 0) continue;
+    if (gapS === gapW) {
+      for (let g = 0; g < gapS; g++) S[sa + 1 + g] = W[wa + 1 + g];
+    }
+  }
+
+  // 3) 창의 겹친 부분이 누적 열의 끝까지 닿을 때만, 그 뒤에 남은 꼬리를 새 단어로 붙인다.
+  const lastPair = pairs[pairs.length - 1];
+  const lastS = lastPair[0], lastW = lastPair[1];
+  let added = 0;
+  if (lastS === S.length - 1 && lastW < W.length - 1) {
+    for (let q = lastW + 1; q < W.length; q++) S.push(W[q]);
+    added = W.length - 1 - lastW;
+  }
+  if (added > 0) {
+    rstate.changedAt = now;
+    rstate.finalPending = false;
+    trimStream();
+    flushByLength();
+  }
+  return { added: added };
+}
+
+/* 끊어도 자연스러운 자리(어미·조사 뒤, 쉼표·마침표 뒤). 마지막 단어 뒤에서는 끊지 않는다.
+   '고자·지만' 처럼 뒤에 서술어가 붙어야 하는 어미는 넣지 않는다(문장이 토막 난다). */
+const CUT_END_KO = /(다|요|죠|네|까|고|며|서|면|데|지|냐|야)$/;
+const CUT_PUNCT = /[.,;:!?…~"'”’)\]]$/;
 /* 접속어만 남는 조각은 보내지 않는다(다음 문장과 붙어야 말이 된다) */
 const CONNECTORS = { '그리고': 1, '그러나': 1, '그러면': 1, '그래서': 1, '그런데': 1, '또한': 1, '또': 1,
   '왜냐하면': 1, '즉': 1, '하지만': 1, '그러므로': 1, '그러니까': 1, '그래': 1,
@@ -842,8 +931,73 @@ function boundaryCuts(s) {
   }
   return cuts;
 }
+/* 한 단어 뒤에서 끊어도 되는지(문장 끝·어미·쉼표). 접속어('그리고') 뒤에서는 끊지 않는다. */
+function isEndBoundary(tok) {
+  const t = String(tok || '');
+  if (!t) return false;
+  if (CUT_PUNCT.test(t)) return true;
+  const bare = t.replace(/[.,;:!?…~"'”’)\]]+$/, '').toLowerCase();
+  if (CONNECTORS[bare]) return false;
+  if (MODE().src === 'ko' && bare.length >= 2 && CUT_END_KO.test(bare)) return true;
+  return false;
+}
 
-/* 확정된 조각을 서버로 보낸다. 긴 글은 문장 단위로 나눠 각각 따로 보낸다(말풍선 뭉침 방지). */
+/* 단어 배열을 자연 경계에서 조각낸다. 문장 부호가 거의 없는 한국어 구어체도
+   어미('~요','~다','~고','~며','~는데')와 어절 경계에서 목표 길이 안으로 깔끔하게 나눈다. */
+function splitWordsToChunks(words, soft, hard) {
+  const out = [];
+  let rest = (words || []).slice();
+  soft = soft || CHUNK_SOFT_CHARS;
+  hard = Math.max(hard || 0, soft);
+  let guard = 0;
+  while (rest.length && guard++ < 200) {
+    const total = rest.join(' ').length;
+    if (total <= soft) { out.push(rest.join(' ')); break; }
+    let bestEnd = -1, fillEnd = -1, wordEnd = -1, len = 0;
+    for (let i = 0; i < rest.length; i++) {
+      len = i === 0 ? rest[0].length : len + 1 + rest[i].length;
+      if (i === rest.length - 1) break;       // 마지막 단어 뒤에서는 끊지 않는다
+      if (len > hard) break;
+      if ((i + 1) < 2 && rest.length > 2) continue;   // 한 단어짜리 조각은 되도록 만들지 않는다
+      wordEnd = i;
+      if (isEndBoundary(rest[i])) {
+        fillEnd = i;
+        if (len <= soft) bestEnd = i;
+      }
+    }
+    let cut = bestEnd >= 0 ? bestEnd : (fillEnd >= 0 ? fillEnd : wordEnd);
+    if (cut < 0) cut = rest.length > 1 ? 0 : rest.length - 1;
+    out.push(rest.slice(0, cut + 1).join(' '));
+    rest = rest.slice(cut + 1);
+  }
+  return out;
+}
+
+/* 말하는 중에 목표 글자(soft)를 넘으면 다음 조각을 꺼낸다(마지막 단어는 크롬이 고칠 수 있어 남긴다). */
+function takeChunkWords(soft, hard) {
+  const pend = pendingWords();
+  const n = pend.length;
+  if (!n) return null;
+  const total = pend.join(' ').length;
+  if (total < soft) return null;
+  if (n === 1) return pend.slice();
+  let bestEnd = -1, fillEnd = -1, wordEnd = -1, len = 0;
+  for (let i = 0; i < n - 1; i++) {
+    len = i === 0 ? pend[0].length : len + 1 + pend[i].length;
+    if (len > hard) break;
+    if ((i + 1) < 2 && n > 2) continue;
+    wordEnd = i;
+    if (isEndBoundary(pend[i])) {
+      fillEnd = i;
+      if (len <= soft) bestEnd = i;
+    }
+  }
+  let cut = bestEnd >= 0 ? bestEnd : (fillEnd >= 0 ? fillEnd : wordEnd);
+  if (cut < 0) cut = 0;
+  return pend.slice(0, cut + 1);
+}
+
+/* 확정된 조각을 서버로 보낸다. 긴 글은 문장/어미 단위로 나눠 각각 따로 보낸다(말풍선 뭉침 방지). */
 function sendChunk(text) {
   text = norm(text);
   if (!text) return false;
@@ -861,71 +1015,93 @@ function sendChunk(text) {
   return any;
 }
 
-function markSent(s, chunk) {
-  s.sent = norm(s.sent ? s.sent + ' ' + chunk : chunk);
+/* 기다린 단어들을 한꺼번에 보낸다(조각이 길면 FLUSH 기준으로 나눠서). */
+function sendWords(words) {
+  if (!words || !words.length) return false;
+  const parts = splitWordsToChunks(words, FLUSH_SOFT_CHARS, FLUSH_HARD_CHARS);
+  let any = false;
+  for (let k = 0; k < parts.length; k++) {
+    if (parts[k] && sendChunk(parts[k])) any = true;
+  }
+  return any;
 }
 
-/* 글자 수 + 끊김 자리에서 바로 끊기 (말하는 중간에도) */
-function flushByLength(s) {
+function flushAllPending() {
+  const pend = pendingWords();
+  rstate.finalPending = false;
+  if (!pend.length) return false;
+  rstate.sentCount += pend.length;
+  return sendWords(pend);
+}
+
+/* 글자 수 기준: 말하는 중간에도 목표 글자(soft)를 넘으면 자연 경계에서 끊어 보낸다. */
+function flushByLength() {
   const c = speedCfg();
   if (!c.maxChars) return false;
-  const rest = unsentPart(s.text, s.sent);
-  if (rest.length < c.maxChars) return false;
-  let cut = -1;
-  const minWords = c.minWords || 2;
-  const cuts = boundaryCuts(rest);
-  const fits = (pos) => rest.slice(0, pos).trim().split(' ').length >= minWords;
-  // 1) 목표 글자(maxChars: 영어 빠름 45자) 안에서 가장 뒤의 자연스러운 경계
-  for (let k = 0; k < cuts.length; k++) {
-    if (cuts[k] > c.maxChars) continue;
-    if (!fits(cuts[k])) continue;                 // 한두 단어짜리 토막 금지
-    cut = cuts[k];
+  const hard = Math.max(c.hardChars || 0, c.maxChars + 10);
+  let any = false, guard = 0;
+  while (guard++ < 12) {
+    const chunk = takeChunkWords(c.maxChars, hard);
+    if (!chunk || !chunk.length) break;
+    rstate.sentCount += chunk.length;
+    rstate.finalPending = false;
+    any = sendChunk(chunk.join(' ')) || any;
   }
-  // 2) 없으면 hardChars 한도까지 넓혀서(말이 계속 이어질 때)
-  if (cut <= 0) {
-    for (let k = 0; k < cuts.length; k++) {
-      if (cuts[k] > c.hardChars) continue;
-      if (!fits(cuts[k])) continue;
-      cut = cuts[k];
-    }
-  }
-  if (cut <= 0) {
-    if (rest.length < c.hardChars) return false;
-    const sp = rest.lastIndexOf(' ', c.hardChars);
-    if (sp <= 0) return false;        // 단어를 잘라 내지 않고 기다린다
-    if (rest.slice(0, sp).trim().split(' ').length < minWords) return false;
-    cut = sp;
-  }
-  const chunk = rest.slice(0, cut).trim();
-  if (!chunk) return false;
-  markSent(s, chunk);
-  return sendChunk(chunk);
+  return any;
 }
 
-/* 쉼(무음) 타이머: interim 이 설정 시간 동안 그대로면 남은 부분을 통째로 보낸다 */
+/* 쉼(무음) 타이머: 설정 시간 동안 인식 창이 그대로면 남은 말을 보낸다. */
 function flushOnPause() {
   if (!wantActive) return;
   const c = speedCfg();
-  if (!c.pause) return;
   const now = Date.now();
-  segs.forEach((s) => {
-    const rest = unsentPart(s.text, s.sent);
-    if (!rest || rest.length < c.minChars) return;
-    if (isStub(rest)) return;                    // '그리고'만 남았으면 다음 말을 기다린다
-    if (now - (s.changedAt || now) < c.pause) return;
-    markSent(s, rest);
-    sendChunk(rest);
-  });
+  if (heldWords.length) {
+    const hidle = now - (rstate.changedAt || now);
+    const hgrace = Math.max(c.pause || 0, 1500);
+    if ((c.pause > 0 && hidle >= hgrace) || (rstate.finalPending && hidle >= FINAL_GRACE_MS) || hidle >= 2500) {
+      commitHeld();
+    } else return;
+  }
+  const pend = pendingWords();
+  if (!pend.length) return;
+  const text = pend.join(' ');
+  if (isStub(text)) return;
+  const idle = now - (rstate.changedAt || now);
+  const enough = text.length >= Math.max(1, c.minChars || 1);
+  if (c.pause > 0 && enough && idle >= c.pause) { flushAllPending(); return; }
+  if (rstate.finalPending && idle >= FINAL_GRACE_MS) { flushAllPending(); return; }
+  // 아주 짧은 토막이 오래 남으면(무음) 그래도 보낸다. ('문장 끝' 모드에서는 확정이 온 뒤에만)
+  if ((c.pause > 0 || rstate.finalPending) && idle >= 3000) flushAllPending();
 }
 
-/* 남은 interim 을 모두 보낸다 (정지·연결 끊김 직전) */
+/* 남은 말을 모두 보낸다(정지·연결 끊김·모드 전환 직전). 짧아도 버리지 않는다. */
 function flushAll() {
-  segs.forEach((s) => {
-    const rest = unsentPart(s.text, s.sent);
-    if (!rest) return;
-    markSent(s, rest);
-    sendChunk(rest);
-  });
+  if (heldWords.length) commitHeld();
+  return flushAllPending();
+}
+
+/* 크롬이 '확정(isFinal)'을 보냈다: 충분히 긴 말이면 바로 보내고,
+   '있느'·'읽'처럼 아주 짧은 토막은 다음 결과와 이어 붙게 잠시 기다린다(단어가 잘리지 않게). */
+function acceptFinal(now) {
+  const heldTxt = heldWords.join(' ');
+  if (heldWords.length) {
+    if (heldTxt.length < MIN_FINAL_CHARS && !isStub(heldTxt)) {
+      // '있느'·'읽' 같은 아주 짧은 확정 토막: 앞의 기다린 말까지 같이 보내지 않고 다음 결과를 잠시 기다린다
+      rstate.finalPending = true;
+      rstate.changedAt = now || Date.now();
+      return;
+    }
+    commitHeld();
+  }
+  const pend = pendingWords();
+  if (!pend.length) return;
+  const text = pend.join(' ');
+  if (!isStub(text) && text.length >= MIN_FINAL_CHARS) {
+    flushAllPending();
+  } else {
+    rstate.finalPending = true;
+    rstate.changedAt = now || Date.now();
+  }
 }
 
 function openInterim(results) {
@@ -936,44 +1112,6 @@ function openInterim(results) {
     if (t) return t;
   }
   return '';
-}
-
-/* ---- 지금 듣고 있는 발화 한 덩어리 ----
-   크롬은 중간 결과를 같은 인덱스에서 고쳐 보내기도 하고, 새 인덱스에 처음부터 다시 보내기도 한다.
-   인덱스가 아니라 '내용이 이어지는지'로 한 발화를 추적해 같은 말을 여러 번 보내지 않는다. */
-function curSeg() {
-  let s = segs.get(CUR_SEG_KEY);
-  if (!s) { s = { text: '', sent: '', changedAt: 0 }; segs.set(CUR_SEG_KEY, s); }
-  return s;
-}
-
-function flushSeg(s) {
-  const rest = unsentPart(s.text, s.sent);
-  if (!rest) return false;
-  markSent(s, rest);
-  return sendChunk(rest);
-}
-
-/* 새로 들어온 인식 텍스트(txt)를 현재 발화에 반영한다(교정·연장이면 이어 붙이고, 새 말이면 새 발화로). */
-function acceptText(txt, isFinal, now) {
-  txt = norm(txt);
-  if (!txt) return '';
-  let s = curSeg();
-  const prev = norm(s.text);
-  if (prev && !textRelated(txt, prev)) {
-    flushSeg(s);                       // 앞 발화에 남은 말이 있으면 보낸 뒤 새 발화로 교체
-    s = { text: txt, sent: '', changedAt: now };
-    segs.set(CUR_SEG_KEY, s);
-  } else if (txt !== s.text) {
-    s.text = txt;
-    s.changedAt = now;
-  }
-  if (isFinal) {
-    flushSeg(s);
-  } else {
-    flushByLength(s);
-  }
-  return txt;
 }
 
 function detachRec(r) {
@@ -1007,8 +1145,6 @@ function rebuildRecognition() {
   detachRec(old);
   try { if (old) old.abort(); } catch (e) {}
   restartFails = 0;
-  segs.clear();
-  finalWatermark = -1;
   try { rec = buildRecognition(); } catch (e) { rec = null; scheduleRestart(1000); return; }
   const now = Date.now();
   try {
@@ -1054,8 +1190,8 @@ function buildRecognition() {
     starting = false; restartFails = 0;
     lastResultAt = Date.now();
     recStartedAt = Date.now();
-    segs.clear();
-    finalWatermark = -1;
+    // 자동 재시작 뒤에도 누적 단어열(rstate)은 지우지 않는다: 크롬이 끊긴 발화를 다시 보내도
+    // 이미 보낸 단어는 겹침 정렬로 걸러져 중복(뭉침)이 생기지 않는다.
     setState('live', '듣는 중 · 끊어 읽기 ' + speedLabel() + ' — 말씀을 인식하고 있습니다');
     setErr('');
   };
@@ -1065,26 +1201,21 @@ function buildRecognition() {
     lastResultAt = now;
     let liveText = '';
     const results = e.results || [];
-    // 크롬이 같은 세션에서 결과 배열을 새로 시작(인덱스 재사용)하면 처리 위치를 되감는다.
-    // (안 그러면 새 결과가 예전 인덱스에 들어와 '이미 처리한 확정'으로 건너뛰어 멈춘 것처럼 보일 수 있다)
-    if (finalWatermark >= results.length) finalWatermark = -1;
     const start = Math.max(0, e.resultIndex || 0);
 
+    // 결과 배열이 다시 시작(인덱스 재사용)하거나 같은 창을 여러 번 보내도 mergeHypothesis 는
+    // 이미 다룬 단어를 다시 붙이지 않으므로, 매번 그대로 흘려보내도 안전하다(멱등).
     for (let i = start; i < results.length; i++) {
       const res = results[i];
       const txt = norm(res[0] ? res[0].transcript : '');
       if (!txt) continue;
-      if (res.isFinal) {
-        if (i <= finalWatermark) continue;        // 이미 처리한 확정 결과
-        finalWatermark = i;
-        liveText = acceptText(txt, true, now) || liveText;
-      } else {
-        liveText = acceptText(txt, false, now) || liveText;
-      }
+      liveText = txt;
+      mergeHypothesis(txt, now);
+      if (res.isFinal) acceptFinal(now);
     }
 
     const open = openInterim(results);
-    showLiveKo(open || liveText || '');
+    showLiveKo(open || liveText || pendingText() || '');
   };
 
   r.onerror = (e) => {
@@ -1106,8 +1237,7 @@ function buildRecognition() {
 
   r.onend = () => {
     starting = false;
-    flushAll();               // 끊기기 전에 남은 말은 보낸다
-    segs.clear();
+    flushAll();               // 끊기기 전에 남은 말은 보낸다(단어열은 남겨 재인식 중복을 거른다)
     if (!wantActive) return;
     recRestarts++;
     setState('conn', '다시 연결 중… (음성 인식 자동 재시작 ' + recRestarts + '회)');
@@ -1123,6 +1253,7 @@ function startRecognition() {
   }
   wantActive = true;
   applySpeedUi();
+  resetStream();            // 새 통역 시작: 이전에 추적하던 단어열을 비운다
   if (!rec) rec = buildRecognition();
   lastResultAt = Date.now(); recStartedAt = Date.now();
   restartFails = 0; startingAt = Date.now();
@@ -1142,7 +1273,8 @@ function stopRecognition() {
   clearInterval(tickTimer); tickTimer = null;
   clearInterval(watchdogTimer); watchdogTimer = null;
   starting = false;
-  flushAll();               // 남은 말은 보내고 (segs 는 onend 에서 정리)
+  flushAll();               // 남은 말은 보낸다
+  resetStream();
   if (rec) { try { rec.stop(); } catch (e) {} }
   setState('', '정지됨 — 통역 시작을 누르면 다시 시작합니다');
   startBtn.textContent = '▶ 통역 시작';
@@ -1182,8 +1314,7 @@ manualIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') sendBtn.cli
 sendBtn.addEventListener('click', () => {
   const text = manualIn.value.trim();
   if (!text) return;
-  const m = MODE();
-  enqueue(attachGlossary({ action: 'translate', text: text, src: m.src, tgt: m.tgt }));
+  sendChunk(text);           // 아주 긴 공지도 문장/어미 단위로 나눠 보낸다
   manualIn.value = '';
 });
 
