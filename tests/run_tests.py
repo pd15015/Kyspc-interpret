@@ -701,8 +701,99 @@ def run_host():
 
     // --- 27. 방송실 화면 버전 표기 ---
     (function(){
-      ok('버전 상수 v5.4', HOST_VERSION === 'v5.4', HOST_VERSION);
+      ok('버전 상수 v5.5', HOST_VERSION === 'v5.5', HOST_VERSION);
       ok('헤더 버전 배지 존재', !!document.getElementById('verBadge'));
+    })();
+
+    // --- 28. v5.5: 크롬 중간 인식이 단어를 고쳐 보내도 한국어 원문에 중복이 남지 않는다 (스크린샷 4패턴) ---
+    (function(){
+      setMode('ko2en'); speedKey = 'fast'; applySpeedUi();
+      function runFlow(windows, opts){
+        opts = opts || {};
+        rec = buildRecognition(); wantActive = true; rec.onstart(); resetStream(); __sent.length = 0;
+        lastSent = { text: '', at: 0 };
+        for (let k = 0; k < windows.length; k++) {
+          if (windows[k] === 'IDLE') { rstate.changedAt = Date.now() - 5000; flushOnPause(); continue; }
+          rec.onresult({ resultIndex: 0, results: __mkResults([{ text: windows[k], final: !!opts.final }]) });
+        }
+        flushAll();
+        wantActive = false; rec = null;
+        return { text: __sent.map(function(p){ return p.text; }).join(' '), pieces: __sent.map(function(p){ return p.text; }) };
+      }
+      function reusedWords(s){
+        const w = s.split(' ').filter(Boolean), seen = {}, out = [];
+        for (let i = 0; i < w.length; i++) { if (seen[w[i]]) out.push(w[i]); seen[w[i]] = 1; }
+        return out;
+      }
+      // 앞 단어가 뒤 단어의 앞부분인 '미완성 음절 토막'(예: '성 성경', '질 질문들을', '통 통해서')이 남았는지
+      function fragmentLeftovers(s){
+        const w = s.split(' ').filter(Boolean), out = [];
+        for (let i = 0; i + 1 < w.length; i++) {
+          if (/^[가-힣]$/.test(w[i]) && w[i + 1].indexOf(w[i]) === 0) out.push(w[i] + ' ' + w[i + 1]);
+        }
+        return out;
+      }
+      function clean(name, got, want){
+        ok(name + ' 원문이 정확', got === want, 'got=' + JSON.stringify(got));
+        eq(name + ' 단어 반복 0건', reusedWords(got), []);
+        eq(name + ' 미완성 음절 토막 0건', fragmentLeftovers(got), []);
+      }
+      // ① 아니면 성 → 아니면 성경 (v5.4: '아니면 성 아니면 성경')
+      const r1 = runFlow(['아니면 성', '아니면 성경']);
+      clean('스크린샷① 아니면 성→성경', r1.text, '아니면 성경');
+      // ② 찾아야 → 찾아야 됩니다 우리 → 주석이라든지 → 아니면 (v5.4: '찾아야 찾아야 됩니다 우리 우리 주석이라든지 …')
+      const r2 = runFlow(['찾아야', '찾아야 됩니다 우리', '찾아야 됩니다 우리 주석이라든지', '찾아야 됩니다 우리 주석이라든지 아니면']);
+      clean('스크린샷② 찾아야/우리/주석이라든지', r2.text, '찾아야 됩니다 우리 주석이라든지 아니면');
+      const r2b = runFlow(['찾아야', 'IDLE', '찾아야 됩니다 우리', 'IDLE', '찾아야 됩니다 우리 주석이라든지 아니면']);
+      clean('스크린샷②(중간 쉼 포함)', r2b.text, '찾아야 됩니다 우리 주석이라든지 아니면');
+      // ③ 연 → 연구원 → 묵 → 묵상으로 → 할 때 → 외 → 외부에서 → 소 → 소스를 (v5.4: '연 연… 묵 … 때 때는 … 외 외부에 … 소 소스를')
+      const r3 = runFlow(['연', '연구원', '연구원 묵', '연구원 묵상으로', '연구원 묵상으로 할 때', '연구원 묵상으로 할 때 외',
+        '연구원 묵상으로 할 때 외부에서', '연구원 묵상으로 할 때 외부에서 소', '연구원 묵상으로 할 때 외부에서 소스를']);
+      clean('스크린샷③ 연/묵/외/소 미완성 음절', r3.text, '연구원 묵상으로 할 때 외부에서 소스를');
+      // ④ 그런데 → 그 → 간 → 간편 → 간편한 → 질 → 간편한 질문들을 → 통 → 통해서 (v5.4: '그런데 그런데 그 그 간 그 간편 … 통 통해서')
+      const r4 = runFlow(['그런데', '그런데 그', '그런데 그 간', '그런데 그 간편', '그런데 그 간편한',
+        '그런데 그 간편한 질', '그런데 그 간편한 질문들을', '그런데 그 간편한 질문들을 통', '그런데 그 간편한 질문들을 통해서']);
+      clean('스크린샷④ 그/간/질/통 가운데 중복', r4.text, '그런데 그 간편한 질문들을 통해서');
+      // 조각 창이 겹쳐 들어와도('그런데 그' 다음 '그 간' 다음 '간편한 질' …) 쌓이지 않는다
+      const r4b = runFlow(['그런데 그', '그 간', '간편한 질', '간편한 질문들을 통', '통해서']);
+      clean('스크린샷④(겹친 조각 창)', r4b.text, '그런데 그 간편한 질문들을 통해서');
+      // ⑤ 이미 보낸 구절이 크롬에서 다시 넘어와도 재전송하지 않는다
+      const r5 = runFlow(['아니면 성경', 'IDLE', '아니면 성경', '아니면 성경']);
+      clean('보낸 꼬리와 겹치는 재전송 무시', r5.text, '아니면 성경');
+      ok('보낸 구절 재전송 시 전송 조각 1개', r5.pieces.length === 1, JSON.stringify(r5.pieces));
+      // ⑥ 한 단어에서 이어지는 새 창('찾아야' 로 보낸 뒤 '찾아야 됩니다')은 꼬리와 겹쳐도 새 단어만 남는다
+      const r6 = runFlow(['찾아야', 'IDLE', '찾아야 됩니다']);
+      clean('한 단어 이어진 새 창', r6.text, '찾아야 됩니다');
+      wantActive = false; rec = null; resetStream();
+      speedKey = 'fast'; applySpeedUi();
+    })();
+
+    // --- 29. v5.5: 말하는 중 길이로 자를 때 끝 미완성 단어(1음절)는 먼저 보내지 않는다 ---
+    (function(){
+      setMode('ko2en'); speedKey = 'fast'; applySpeedUi();
+      // 마지막 단어 '통' 이 아직 자라는 1음절 토막 → 앞 단어까지 2단어를 남긴다
+      resetStream();
+      rstate.words = norm('가나다라마 아자차카타 가나다라마 아자차카타 통').split(' ');
+      rstate.sentCount = 0; rstate.changedAt = Date.now();
+      const c1 = takeChunkWords(SPEEDS.ko.fast.maxChars, SPEEDS.ko.fast.hardChars);
+      ok('1음절 끝 단어일 때는 마지막 2단어를 남긴다', c1 && c1.length === 3, JSON.stringify(c1));
+      ok('보낸 조각에 미완성 1음절 단어가 없다', c1 && c1.indexOf('통') < 0 && c1[c1.length - 1] === '가나다라마', JSON.stringify(c1));
+      // 마지막 단어가 온전한 단어('통해서')일 때는 마지막 1단어만 남긴다
+      resetStream();
+      rstate.words = norm('가나다라마 아자차카타 가나다라마 아자차카타 통해서').split(' ');
+      rstate.sentCount = 0; rstate.changedAt = Date.now();
+      const c2 = takeChunkWords(SPEEDS.ko.fast.maxChars, SPEEDS.ko.fast.hardChars);
+      ok('온전한 끝 단어일 때는 마지막 1단어만 남긴다', c2 && c2.length === 4 && c2.indexOf('통해서') < 0, JSON.stringify(c2));
+      // flushByLength 로 실제로 잘라 보내도 끝의 미완성 1음절('통')이 먼저 나가지 않는다
+      rec = buildRecognition(); wantActive = true; rec.onstart(); resetStream(); __sent.length = 0;
+      lastSent = { text: '', at: 0 };
+      rec.onresult({ resultIndex: 0, results: __mkResults([{ text: '하나님께서 우리를 사랑하셔서 아들을 보내 주셨습니다 그런데 통', final: false }]) });
+      const sentNow = __sent.map(function(p){ return p.text; }).join(' ');
+      ok('길이 컷이 끝 미완성 단어 통을 먼저 보내지 않는다', sentNow.indexOf('통') < 0, 'sent=' + JSON.stringify(sentNow));
+      ok('길이 컷이 그래도 앞의 완성된 말은 보낸다', __sent.length >= 1, 'sent=' + JSON.stringify(sentNow));
+      flushAll();
+      ok('쉼/확정 뒤에야 통까지 보낸다', __sent.map(function(p){ return p.text; }).join(' ').indexOf('통') >= 0, JSON.stringify(__sent.map(function(p){ return p.text; })));
+      wantActive = false; rec = null; resetStream(); speedKey = 'fast'; applySpeedUi();
     })();
 
     __out.join('\n');
@@ -886,7 +977,8 @@ def run_static():
     ok('대기열 문장 병합 없음(뭉침 방지)', 'MERGE_FRAGMENT_MAX' not in host and 'takeNextItem' in host)
     ok('긴 글 문장·어미 단위 분할', 'splitLongText' in host and 'LONG_SPLIT_CHARS = 64' in host and 'splitWordsToChunks' in host)
     ok('인식 텍스트 단어 누적·겹침 정렬(중복·스킵 방지)', 'mergeHypothesis' in host and 'alignWords' in host and 'wordNear' in host and 'heldWords' in host)
-    ok('방송실 화면 버전 표기', 'HOST_VERSION' in host and 'id="verBadge"' in host and "HOST_VERSION = 'v5.4'" in host)
+    ok('방송실 화면 버전 표기', 'HOST_VERSION' in host and 'id="verBadge"' in host and "HOST_VERSION = 'v5.5'" in host)
+    ok('v5.5 보낸 꼬리 교체·미완성 단어 보류 구조', 'anchorAtSentTail' in host and 'tailW' in host and 'reserve' in host and 'wordScore' in host)
     ok('v5.4 병렬 배치 구조', 'BATCH_MAX_ITEMS = 4' in host and 'BATCH_TIMEOUT_MS' in host and 'takeBatchItems' in host and 'buildBatchPayload' in host and 'addLogBatch' in host and 'sendBatch' in host)
     ok('v5.4 대기 시간 단축 상수', 'FINAL_GRACE_MS = 550' in host and 'HELD_GRACE_MS = 550' in host)
     ok('인식기 재생성 복구', 'rebuildRecognition' in host and 'restartFails' in host)
