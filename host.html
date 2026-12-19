@@ -890,13 +890,26 @@ function mergeHypothesis(txt, now) {
     }
   }
 
-  // 3) 창의 겹친 부분이 누적 열의 끝까지 닿을 때만, 그 뒤에 남은 꼬리를 새 단어로 붙인다.
+  // 3) 창의 겹친 부분이 누적 열의 끝까지 닿으면 그 뒤에 남은 꼬리를 새 단어로 붙인다.
+  //    끝까지 닿지 않는 경우(앞선 창을 다시 보내며 뒤에 새 말을 붙인 경우)에도 그 꼬리 단어가
+  //    아직 누적 열에 없는 새 말이면 덧붙인다 — 크롬이 결과를 뒤섞어 보내도 말을 잃지 않게.
   const lastPair = pairs[pairs.length - 1];
   const lastS = lastPair[0], lastW = lastPair[1];
   let added = 0;
-  if (lastS === S.length - 1 && lastW < W.length - 1) {
-    for (let q = lastW + 1; q < W.length; q++) S.push(W[q]);
-    added = W.length - 1 - lastW;
+  if (lastW < W.length - 1) {
+    const tailW = W.slice(lastW + 1);
+    let fresh = tailW;
+    if (lastS !== S.length - 1) {
+      const after = S.slice(lastS + 1);
+      fresh = [];
+      for (let q = 0; q < tailW.length; q++) {
+        let seen = false;
+        for (let z = 0; z < after.length; z++) { if (wordNear(after[z], tailW[q])) { seen = true; break; } }
+        if (!seen) fresh.push(tailW[q]);
+      }
+    }
+    for (let q = 0; q < fresh.length; q++) S.push(fresh[q]);
+    added = fresh.length;
   }
   if (added > 0) {
     rstate.changedAt = now;

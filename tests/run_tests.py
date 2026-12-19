@@ -553,6 +553,32 @@ def run_host():
       wantActive = false; rec = null; resetStream();
     })();
 
+    // --- 24b. 결과가 뒤섞여 와도(앞선 창 다시 보내며 뒤에 새 말) 말을 잃지 않는다 (기록 seq 57~68 패턴) ---
+    (function(){
+      setMode('ko2en'); speedKey = 'fast'; applySpeedUi();
+      rec = buildRecognition(); wantActive = true; rec.onstart(); resetStream(); __sent.length = 0;
+      function feed(txt, isFinal){ rec.onresult({ resultIndex: 0, results: __mkResults([{ text: txt, final: !!isFinal }]) }); }
+      function idleFlush(){ rstate.changedAt = Date.now() - 5000; flushOnPause(); }
+      const A1 = '그 말씀으로 나 자신을 바라보는 눈을 열어가는 시간이 되기를 한번 소망해 보는 거죠 그래서 2027년도부터';
+      const A2 = A1 + ' 우리 교회는요 날마다 솟는 샘물이 나는 큐티';
+      const A3 = A2 + ' 교제를 통해 가지고';
+      const BW = '을 열어 주셨다면 내년도 이제 곧 다가올 2027년도에는요';
+      feed(A1, true); idleFlush();
+      feed('솟는', true);
+      feed(A2, false);
+      feed(BW, true);
+      feed(BW, true);
+      feed(A3, false);
+      feed(BW, true);
+      idleFlush(); flushAll();
+      const pieces = __sent.map(function(p){ return p.text; });
+      const joined = pieces.join(' ');
+      ok('뒤섞인 창에서도 솟는/을 열어 주셨다면 이 한 번씩', joined.split('솟는').length === 2 && joined.split('을 열어 주셨다면').length === 2, 'joined=' + joined);
+      ok('뒤에 붙인 새 말(교제를 통해 가지고)도 잃지 않는다', joined.indexOf('교제를 통해 가지고') >= 0, 'joined=' + joined);
+      ok('한 조각 30자 이하', pieces.every(function(t){ return t.length <= SPEEDS.ko.fast.hardChars; }), JSON.stringify(pieces));
+      wantActive = false; rec = null; resetStream();
+    })();
+
     // --- 25. 대기열은 평소에 문장을 버리지 않는다(480자 넘어도 유지, 6000자 비상 상한만) ---
     (function(){
       queue.length = 0;
