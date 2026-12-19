@@ -850,8 +850,15 @@ function mergeHypothesis(txt, now) {
   const pairs = [];
   for (let q = 0; q < rawPairs.length; q++) pairs.push([rawPairs[q][0] + T0, rawPairs[q][1]]);
 
-  // 의미 있는 겹침인지: 단어 2개 이상이 맞거나, 창이 1단어이고 정확히 맞을 때만.
-  const meaningful = pairs.length >= Math.min(2, W.length) && pairs.length >= 1;
+  // 의미 있는 겹침인지: ① 누적 열의 꼬리 가까이에서 단어가 맞거나(이어지는 발화),
+  // ② 창의 대부분이 누적 열 안에 이미 있거나(다시 보낸 옛 창).
+  //    멀리 떨어진 단어 하나가 비슷하다고(있느 ↔ 있는) 같은 발화로 오인하지 않는다.
+  let tailGap = Infinity;
+  if (pairs.length) tailGap = S.length - 1 - pairs[pairs.length - 1][0];
+  const meaningful = pairs.length >= 1 && (
+    (pairs.length >= Math.min(2, W.length) && tailGap <= 3) ||
+    (pairs.length >= Math.max(2, Math.ceil(W.length * 0.6)))
+  );
 
   // 2) 직전의 짧은 조각(held)은 이 창을 보고 판단한다.
   if (heldWords.length) {
