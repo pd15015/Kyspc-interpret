@@ -10,6 +10,7 @@
 - 성도용 화면: `index.html` — `https://pd15015.github.io/Kyspc-interpret/?room=main`
 - 방송실 화면: `host.html` — `https://pd15015.github.io/Kyspc-interpret/host.html`
 - 방송실 안정 버전(용어보정): `host-stable.html` — `https://pd15015.github.io/Kyspc-interpret/host-stable.html`
+- 방송실 AI 음성인식+번역 (실험): `host-ai.html` — `https://pd15015.github.io/Kyspc-interpret/host-ai.html`
 
 ## 구성
 
@@ -35,6 +36,12 @@
 - 번역 응답에는 `engine: 'openai' | 'google'` 이 들어가고, 방송실 화면 상단 배지에 `OpenAI 설교 통역` 또는 `무료 번역` 이 표시됩니다(`?api=ping`의 `openaiConfigured`).
 - `OPENAI_API_KEY` 값은 로그·응답에 남기지 않습니다. 키는 Apps Script **프로젝트 설정 → 스크립트 속성**에만 저장합니다.
 
+## 백엔드 v7 (AI 음성인식+번역)
+
+- `?api=ping` → `version: 'v7 (AI 음성인식+번역: audio/transcriptions 전사 후 설교 번역)'`, `sttModel: 'gpt-4o-mini-transcribe'`.
+- `POST { action:'transcribe_and_translate', pin, room, audioBase64, mimeType, filename, src, tgt, glossary?, prevContext? }` → `{ ok, seq, src, tgt, ko, en, engine, sttModel, msStt, msTranslate, serverMs }` 또는 `{ ok:true, skipped:true, skipReason:'silence_or_hallucination' }`.
+- 기존 `translate`(단건·items 배치)·`interim`·`clear`·`verify`는 그대로입니다.
+
 ## 안정 버전 (용어보정) — `host-stable.html`
 
 2026-12-19에 v5.5와 비교해 보려고 별도 파일로 만든 방송실 화면입니다.
@@ -43,6 +50,18 @@
 - `host.html`(v5.5)와 같은 백엔드(`Code.gs` v6 `/exec`)를 그대로 씁니다. 예전 단일 `{text, src, tgt}` POST 형식이라 v6에서 그대로 호환됩니다.
 - 방 이름 기본값은 `main` 그대로라 성도용 QR·주소(`index.html?room=main`)를 그대로 쓸 수 있습니다. 나란히 비교할 때는 방 이름만 `stabletest`처럼 바꿔 두 화면을 같은 성도 화면으로 볼 수 있습니다.
 - `host.html`(v5.5)·`index.html`·`Code.gs`는 바뀌지 않습니다.
+
+## AI 음성인식+번역 버전 — `host-ai.html` (2026-12-19, 실험)
+
+크롬 음성인식(Web Speech) 대신 **OpenAI 음성 전사 + 번역**으로 통역하는 별도 방송실 화면입니다. `host.html`(v5.5)·`host-stable.html`·`index.html`은 그대로이고, 같은 백엔드 `/exec`(Apps Script **v7**)·같은 성도 화면(`index.html?room=...`)을 씁니다.
+
+- 헤더에 눈에 띄는 **`AI 음성인식+번역`** 배지가 붙습니다.
+- **무음은 서버로 보내지 않습니다**: `MediaRecorder` + Web Audio `AnalyserNode` 레벨 감지(VAD)로 실제 말소리가 있는 구간만 녹음합니다. 화면의 **마이크 입력 레벨** 막대와 `말씀 감지 중` / `조용함 · 대기 중` 표시로 상태를 볼 수 있습니다.
+- 말소리가 **빠름 0.5초 / 보통 0.8초(기본) / 여유 1.2초** 동안 멈추거나, 계속 말해 **최대 5초**에 닿으면 그 구간(`audio/webm`, opus)을 닫아 `action:'transcribe_and_translate'`로 보냅니다. 전송은 큐로 **직렬** 처리해 순서가 뒤섞이지 않고, 직전 2문장을 `prevContext`로 함께 보냅니다.
+- 서버는 `https://api.openai.com/v1/audio/transcriptions`에 `model:'gpt-4o-mini-transcribe'`(오류 시 `whisper-1` 폴백), `language: ko|en`, 직전 문맥 + 오늘 설교 용어 + 성경/신학 용어 힌트 `prompt`로 전사한 뒤 기존 `gpt-4o-mini` 설교 번역(+ glossary + 문맥 + 무료 폴백)을 실행해 방에 저장합니다.
+- **무음/환각 필터**: 빈 전사·구두점만 있는 경우·Whisper 계열의 무음 환각(`시청해주셔서 감사합니다`, `구독과 좋아요`, `MBC 뉴스`, `Thank you for watching`, `Thanks for watching`, `Bye.` 등)은 저장하지 않고 `{ ok:true, skipped:true, skipReason:'silence_or_hallucination' }`로 돌려줍니다.
+- 직접 텍스트 입력 칸은 기존 `action:'translate'`를 그대로 씁니다. 오늘 설교 용어·한↔영 전환·방 비우기·성도 참여 QR은 `host.html`과 같습니다.
+- `OPENAI_API_KEY`는 Script Properties에만 있고 브라우저로 내보내지 않습니다.
 
 ## 쓰는 방법
 
@@ -54,6 +73,14 @@
 6. 성도는 QR을 찍고, 필요하면 상단의 **🔊 음성** 버튼을 눌러 이어폰으로 음성을 듣습니다.
 
 믹서 연결 방법은 방송실 화면 아래 **🎚️ 교회 믹서 → PC 연결 방법**에 자세히 적혀 있습니다.
+
+## AI 화면 사용 (`host-ai.html`)
+
+1. 방송실 PC 크롬으로 `https://pd15015.github.io/Kyspc-interpret/host-ai.html`을 엽니다.
+2. PIN(`15015`)을 넣고 들어갑니다.
+3. **[▶ AI 통역 시작]** → 크롬의 마이크 사용을 허용합니다.
+4. **마이크 입력 레벨** 막대가 말씀할 때 올라가고 `말씀 감지 중`으로 바뀌는지 봅니다. 조용하면 `조용함 · 대기 중`입니다.
+5. 말이 멈추면(쉼 시간) 또는 최대 5초가 되면 그 구간을 AI로 보내 전사·번역합니다. 결과는 번역 기록에 `AI 전사 1.2초 · 번역 0.9초` 같은 시간과 함께 남습니다.
 
 ## 방향(한↔영) 바꾸기
 

@@ -985,6 +985,34 @@ def run_static():
     ok('재시작 상태 점 CSS', '.pulse.conn' in host and "setState('conn'" in host)
     ok('pump 예외에도 풀림(try/finally)', 'finally {' in host and 'pumping = false' in host)
 
+    # ---- host-ai.html (v7 AI 음성인식+번역 실험 화면) ----
+    ai_path = ROOT / 'host-ai.html'
+    ok('host-ai.html 존재', ai_path.exists())
+    if ai_path.exists():
+        ai = ai_path.read_text(encoding='utf-8')
+        ok('AI 화면 헤더 배지 "AI 음성인식+번역"', 'AI 음성인식+번역' in ai and 'id="aiBadge"' in ai)
+        ok('AI 화면 교회 로고', 'assets/kyspc-logo.png' in ai)
+        ok('AI 화면 성도 참여 QR·방 이름·방 비우기', 'id="qrbox"' in ai and 'id="roomInput"' in ai and 'id="clearBtn"' in ai)
+        ok('AI 화면 오늘 설교 용어 패널', 'id="glossPanel"' in ai and 'id="glossInput"' in ai and 'id="glossCount"' in ai and '딤낫 세라=Timnath-serah' in ai)
+        ok('AI 화면 한↔영 전환', 'data-mode="ko2en"' in ai and 'data-mode="en2ko"' in ai)
+        ok('AI 화면 직접 입력', 'id="manualIn"' in ai and 'id="sendBtn"' in ai)
+        ok('AI 화면 마이크 레벨 바·상태 표시', 'id="levelFill"' in ai and 'id="vadState"' in ai and '말씀 감지 중' in ai and '조용함 · 대기 중' in ai)
+        m3 = re.search(r'<select id="speedSel">(.*?)</select>', ai, re.S)
+        ai_opts = re.findall(r'<option value="([^"]+)"[^>]*>([^<]+)</option>', m3.group(1)) if m3 else []
+        ok('AI 화면 쉼 시간 3단계(fast/normal/slow)', [o[0] for o in ai_opts] == ['fast', 'normal', 'slow'], repr(ai_opts))
+        ai_labels = ' | '.join(o[1] for o in ai_opts)
+        ok('AI 화면 쉼 시간 0.5/0.8/1.2초', '0.5초' in ai_labels and '0.8초' in ai_labels and '1.2초' in ai_labels, ai_labels)
+        ok('AI 화면 크롬 SpeechRecognition 미사용', 'webkitSpeechRecognition' not in ai and 'new SR' not in ai and 'SpeechRecognition' not in ai)
+        ok('AI 화면 MediaRecorder + getUserMedia 옵션', 'new MediaRecorder' in ai and 'navigator.mediaDevices.getUserMedia' in ai and
+           'echoCancellation: false' in ai and 'noiseSuppression: true' in ai and 'autoGainControl: false' in ai)
+        ok('AI 화면 AudioContext/AnalyserNode', 'createMediaStreamSource' in ai and 'createAnalyser' in ai and 'getFloatTimeDomainData' in ai)
+        ok('AI 화면 transcribe_and_translate 전송', "action: 'transcribe_and_translate'" in ai and 'audioBase64' in ai and 'prevContext' in ai)
+        ok('AI 화면 직접 입력은 translate 액션', "action: 'translate'" in ai and 'buildManualPayload' in ai)
+        ok('AI 화면 VAD 분할(쉼·최대 5초)', 'createVadSegmenter' in ai and 'VAD_MAX_SEGMENT_MS = 5000' in ai and "reason: 'max'" in ai)
+        ok('AI 화면 직렬 전송 큐', 'sendQueue' in ai and 'pumpSend' in ai and 'await deliver' in ai)
+        ok('AI 화면 버전 표기', "HOST_VERSION = 'AI v1'" in ai and 'id="verBadge"' in ai)
+        ok('host.html 은 그대로(버전 v5.5)', "HOST_VERSION = 'v5.5'" in host and 'transcribe_and_translate' not in host)
+
     idx = (ROOT / 'index.html').read_text(encoding='utf-8')
     ok('성도 화면 실패 백오프', 'failCount > 0' in idx and 'idleMs < 15000) return 800' in idx)
     ok('성도 화면 속도 배지', 'id="rateBadge"' in idx)
@@ -1198,6 +1226,123 @@ globalThis.__step = function(){
 """
 
 
+AI_PRELUDE = r"""
+const window = { addEventListener(){}, AudioContext: null };
+globalThis.__modeBtns = [];
+(function(){
+  const b0 = mkEl('m0', 'button'); b0.dataset.mode = 'ko2en';
+  const b1 = mkEl('m1', 'button'); b1.dataset.mode = 'en2ko';
+  __modeBtns.push(b0, b1);
+})();
+"""
+
+AI_TEST = r"""
+const __out = [];
+function ok(name, cond, extra){ __out.push((cond ? 'PASS' : 'FAIL') + '  ' + name + (extra ? '  ' + extra : '')); }
+function eq(name, a, b){ ok(name, JSON.stringify(a) === JSON.stringify(b), 'got=' + JSON.stringify(a) + ' want=' + JSON.stringify(b)); }
+
+// --- 1. 기본 모드·쉼 시간 ---
+eq('AI 기본 방향 src', MODE().src, 'ko'); eq('AI 기본 방향 tgt', MODE().tgt, 'en');
+eq('AI 기본 쉼 시간 보통 800ms', aiSpeedCfg().pauseMs, 800);
+eq('빠름 500ms', AI_SPEEDS.fast.pauseMs, 500); eq('보통 800ms', AI_SPEEDS.normal.pauseMs, 800); eq('여유 1200ms', AI_SPEEDS.slow.pauseMs, 1200);
+eq('최대 길이 5초', AI_SPEEDS.normal.maxMs, 5000);
+eq('쉼 선택지 표시', speedChip.textContent, '보통');
+
+// --- 2. VAD: 무음은 시작하지 않는다 ---
+const seg = createVadSegmenter({ pauseMs: 800, maxMs: 5000, speechRms: 0.02 });
+let r = seg.tick(0.001, 1000);
+ok('조용함 → 시작 안 함', r.start === false && !seg.isActive());
+r = seg.tick(0.01, 1050);
+ok('기준 미만 소리 → 시작 안 함', !r.start && !seg.isActive());
+r = seg.tick(0.05, 1100);
+ok('말소리 감지 → 녹음 구간 시작', r.start === true && seg.isActive());
+for (let t = 1150; t <= 1900; t += 50) r = seg.tick(0.05, t);
+ok('말하는 중에는 stop 없음', r.stop === false && seg.isActive());
+r = seg.tick(0.001, 2400);
+ok('쉼 800ms 전에는 stop 없음', r.stop === false && seg.isActive());
+r = seg.tick(0.001, 2700);
+ok('쉼 800ms 도달 → pause 로 종료·전송', r.stop === true && r.reason === 'pause' && r.send === true && !seg.isActive(), JSON.stringify(r));
+
+// --- 3. VAD: 연속 발화 최대 5초에서 끊는다 ---
+const seg2 = createVadSegmenter({ pauseMs: 800, maxMs: 5000, speechRms: 0.02 });
+let r2 = seg2.tick(0.05, 10000);
+for (let t = 10050; t < 15000; t += 50) r2 = seg2.tick(0.05, t);
+ok('5초 전에는 stop 없음', !r2.stop && seg2.isActive());
+r2 = seg2.tick(0.05, 15000);
+ok('연속 발화 5초 → max 로 종료·전송', r2.stop === true && r2.reason === 'max' && r2.send === true, JSON.stringify(r2));
+seg2.begin(15000);
+ok('최대 길이 후 새 구간 시작 가능', seg2.isActive());
+r2 = seg2.tick(0.05, 15050);
+ok('새 구간에서도 말소리 유지', r2.stop === false && seg2.isActive());
+
+// --- 4. 짧은 잡음(120ms 미만)은 보내지 않는다 ---
+const seg3 = createVadSegmenter({ pauseMs: 800, maxMs: 5000, speechRms: 0.02, minVoicedMs: 120 });
+let r3 = seg3.tick(0.05, 20000);
+ok('짧은 잡음 시작', r3.start === true);
+r3 = seg3.tick(0.001, 20800);
+ok('짧은 잡음은 send=false 로 버림', r3.stop === true && r3.reason === 'pause' && r3.send === false, JSON.stringify(r3));
+
+// --- 5. 레벨 계산 ---
+eq('computeRms(float) 무음', computeRms([0, 0, 0, 0]), 0);
+ok('computeRms(float) 값', Math.abs(computeRms([0.5, -0.5, 0.5, -0.5]) - 0.5) < 1e-9);
+
+// --- 6. 문맥(prevContext) 최근 2문장 ---
+pushRecent('첫 문장입니다', 'First sentence.');
+pushRecent('둘째 문장입니다', 'Second sentence.');
+pushRecent('셋째 문장입니다', 'Third sentence.');
+const pc = prevContextPayload();
+ok('prevContext 최근 2문장만', pc.length === 2 && pc[0].srcText === '둘째 문장입니다' && pc[1].srcText === '셋째 문장입니다' && pc[1].tgtText === 'Third sentence.', JSON.stringify(pc));
+
+// --- 7. 전사·번역 요청 본문 ---
+glossInput.value = '딤낫 세라=Timnath-serah\n길갈=Gilgal';
+refreshGlossaryUi();
+eq('용어 2개 적용 표시', glossCount.textContent, '2개 적용 중');
+const stp = buildSttPayload('QUJDRA==', 'audio/webm', 'ko', 'en');
+eq('STT action', stp.action, 'transcribe_and_translate');
+eq('STT 오디오 base64', stp.audioBase64, 'QUJDRA==');
+eq('STT mimeType·filename', [stp.mimeType, stp.filename], ['audio/webm', 'speech.webm']);
+eq('STT 방향', [stp.src, stp.tgt], ['ko', 'en']);
+ok('STT prevContext 첨부', Array.isArray(stp.prevContext) && stp.prevContext.length === 2);
+ok('STT 용어 첨부', Array.isArray(stp.glossary) && stp.glossary.length === 2 && stp.glossary[0].ko === '딤낫 세라');
+eq('ogg 파일명', buildSttPayload('AA==', 'audio/ogg;codecs=opus', 'ko', 'en').filename, 'speech.ogg');
+
+// --- 8. 직접 입력은 기존 translate 액션 ---
+const mp = buildManualPayload('오늘은 여호수아 1장 말씀입니다.');
+eq('수동 입력 action', mp.action, 'translate');
+eq('수동 입력 방향', [mp.src, mp.tgt], ['ko', 'en']);
+ok('수동 입력에도 용어 첨부', Array.isArray(mp.glossary) && mp.glossary.length === 2);
+const parts = splitManualText('첫 번째 문장입니다. 두 번째 문장은 조금 더 길게 이어집니다. ' + '가나다라마바사아자차카타파하 '.repeat(6));
+ok('긴 수동 입력 분할', parts.length >= 2 && parts.every(function(x){ return x.length <= 64; }), JSON.stringify(parts.map(function(x){ return x.length; })));
+
+// --- 9. 영→한 전환 ---
+setMode('en2ko');
+eq('전환 후 방향', [MODE().src, MODE().tgt], ['en', 'ko']);
+eq('전환 후 버튼', __modeBtns[1].classList.contains('on'), true);
+eq('전환 시 문맥 초기화', prevContextPayload().length, 0);
+eq('영→한 수동 입력 문구', manualIn.placeholder, '영어 직접 입력 (announcements, prayer, etc.)');
+const mp2 = buildManualPayload('The Lord is our shepherd.');
+eq('영→한 수동 입력 방향', [mp2.src, mp2.tgt], ['en', 'ko']);
+ok('영→한에는 용어 미첨부', !mp2.glossary);
+setMode('ko2en');
+
+__out.join('\n');
+"""
+
+
+def run_host_ai():
+    """host-ai.html 의 VAD 구간 감지·payload·문맥을 quickjs 로 검증."""
+    src = script_of(ROOT / 'host-ai.html', 'KYSPC 실시간 통역 · 방송실 화면 (host-ai)')
+    ctx = quickjs.Context()
+    try:
+        ctx.eval(PRELUDE + AI_PRELUDE + src + AI_TEST)
+    except quickjs.JSException as e:
+        print('JS ERROR (host-ai):', e)
+        return False
+    result = str(ctx.eval('__out.join("\\n")'))
+    print(result)
+    return 'FAIL' not in result and 'PASS' in result
+
+
 def run_async():
     """pump() 의 비동기 동작(병합 없음·실패 후 계속·예외에도 안 멈춤)을 quickjs 로 검증."""
     src = script_of(ROOT / 'host.html', 'KYSPC 실시간 통역 · 방송실 화면')
@@ -1236,5 +1381,7 @@ if __name__ == '__main__':
     c = run_static()
     print('\n==== pump 비동기 ====')
     d = run_async()
-    print('\nRESULT:', 'ALL PASS' if (a and b and c and d) else 'FAILURES PRESENT')
-    sys.exit(0 if (a and b and c and d) else 1)
+    print('\n==== host-ai.html ====')
+    e = run_host_ai()
+    print('\nRESULT:', 'ALL PASS' if (a and b and c and d and e) else 'FAILURES PRESENT')
+    sys.exit(0 if (a and b and c and d and e) else 1)
