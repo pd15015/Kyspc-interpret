@@ -837,6 +837,8 @@ function countSkip() {
 async function deliver(item) {
   const payload = item.payload || {};
   const isStt = payload.action === 'transcribe_and_translate';
+  // 직전 2문장 문맥은 큐에서 기다리는 동안 앞 요청이 끝난 뒤 최신으로 붙여 보낸다.
+  if (isStt) payload.prevContext = prevContextPayload();
   const timeout = isStt ? STT_TIMEOUT_MS : TRANSLATE_TIMEOUT_MS;
   let ok = false, res = null;
   for (let attempt = 0; attempt < 2 && !ok; attempt++) {
@@ -936,8 +938,9 @@ async function sendAudioBlob(blob, mimeType, durationMs) {
 }
 
 /* ---------------- 시작 / 정지 ---------------- */
-function keepAwake() {
-  try { if ('wakeLock' in navigator) navigator.wakeLock.request('screen'); } catch (e) {}
+async function keepAwake() {
+  // 권한이 거부되면 브라우저가 거부한 Promise를 돌려주므로 반드시 기다리며 잡는다(콘솔 에러 방지).
+  try { if ('wakeLock' in navigator) await navigator.wakeLock.request('screen'); } catch (e) {}
 }
 
 async function startAi() {
