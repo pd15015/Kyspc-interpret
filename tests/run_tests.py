@@ -115,14 +115,14 @@ def run_host():
     // --- 1. 기본 모드 = 한→영 ---
     eq('기본 방향 src', MODE().src, 'ko'); eq('기본 방향 tgt', MODE().tgt, 'en');
     eq('기본 인식 언어', MODE().rec, 'ko-KR');
-    eq('기본 속도 기준(빠름 22자)', speedCfg().maxChars, 22);
+    eq('기본 속도 기준(빠름 20자)', speedCfg().maxChars, 20);
 
     // --- 2. 모드 전환: 영→한 ---
     setMode('en2ko');
     eq('전환 후 src', MODE().src, 'en'); eq('전환 후 tgt', MODE().tgt, 'ko');
     eq('전환 후 인식 언어', MODE().rec, 'en-US');
     eq('전환 후 저장', localStorage.getItem('kh_mode'), 'en2ko');
-    eq('전환 후 빠름 기준(45자)', speedCfg().maxChars, 45);
+    eq('전환 후 빠름 기준(40자)', speedCfg().maxChars, 40);
     eq('전환 후 보통 기준(65자)', (SPEEDS.en.normal.maxChars), 65);
     eq('수동 입력 안내문', document.getElementById('manualIn').placeholder, '영어 직접 입력 (announcements, prayer, etc.)');
     eq('버튼 on 표시(영→한)', __modeBtns[1].classList.contains('on'), true);
@@ -212,12 +212,12 @@ def run_host():
     eq('예전 저장값 normal 그대로', resolveSpeedKey('normal'), 'normal');
     eq('예전 저장값 final 그대로', resolveSpeedKey('final'), 'final');
     eq('모르는 저장값은 빠름', resolveSpeedKey('turbo2'), 'fast');
-    eq('한국어 초고속', [SPEEDS.ko.turbo.pause, SPEEDS.ko.turbo.maxChars, SPEEDS.ko.turbo.hardChars], [400, 14, 22]);
-    eq('한국어 빠름', [SPEEDS.ko.fast.pause, SPEEDS.ko.fast.maxChars, SPEEDS.ko.fast.hardChars], [700, 22, 32]);
+    eq('한국어 초고속', [SPEEDS.ko.turbo.pause, SPEEDS.ko.turbo.maxChars, SPEEDS.ko.turbo.hardChars], [300, 12, 20]);
+    eq('한국어 빠름', [SPEEDS.ko.fast.pause, SPEEDS.ko.fast.maxChars, SPEEDS.ko.fast.hardChars], [500, 20, 30]);
     eq('한국어 보통', [SPEEDS.ko.normal.pause, SPEEDS.ko.normal.maxChars, SPEEDS.ko.normal.hardChars], [1100, 32, 46]);
     eq('한국어 여유', [SPEEDS.ko.slow.pause, SPEEDS.ko.slow.maxChars, SPEEDS.ko.slow.hardChars], [1600, 45, 64]);
-    eq('영어 초고속', [SPEEDS.en.turbo.pause, SPEEDS.en.turbo.maxChars, SPEEDS.en.turbo.hardChars], [400, 28, 42]);
-    eq('영어 빠름', [SPEEDS.en.fast.pause, SPEEDS.en.fast.maxChars, SPEEDS.en.fast.hardChars], [700, 45, 62]);
+    eq('영어 초고속', [SPEEDS.en.turbo.pause, SPEEDS.en.turbo.maxChars, SPEEDS.en.turbo.hardChars], [300, 24, 36]);
+    eq('영어 빠름', [SPEEDS.en.fast.pause, SPEEDS.en.fast.maxChars, SPEEDS.en.fast.hardChars], [500, 40, 55]);
     eq('영어 보통', [SPEEDS.en.normal.pause, SPEEDS.en.normal.maxChars, SPEEDS.en.normal.hardChars], [1100, 65, 90]);
     eq('영어 여유', [SPEEDS.en.slow.pause, SPEEDS.en.slow.maxChars, SPEEDS.en.slow.hardChars], [1600, 90, 120]);
     eq('문장 끝은 길이 끊기 없음', [SPEEDS.ko.final.maxChars, SPEEDS.en.final.maxChars, SPEEDS.ko.final.pause], [0, 0, 0]);
@@ -229,7 +229,7 @@ def run_host():
       eq('보통 배지', speedChip.textContent, '보통');
       ok('보통 안내 1.1초', speedHint.textContent.indexOf('1.1초') >= 0, 'hint=' + speedHint.textContent);
       speedKey = 'turbo'; applySpeedUi();
-      ok('초고속 안내 0.4초', speedHint.textContent.indexOf('0.4초') >= 0, 'hint=' + speedHint.textContent);
+      ok('초고속 안내 0.3초', speedHint.textContent.indexOf('0.3초') >= 0, 'hint=' + speedHint.textContent);
       eq('초고속 배지', speedChip.textContent, '초고속');
       speedKey = 'slow'; applySpeedUi();
       ok('여유 안내 1.6초', speedHint.textContent.indexOf('1.6초') >= 0, 'hint=' + speedHint.textContent);
@@ -251,9 +251,9 @@ def run_host():
         ok(name, (__sent.length === before + 1) === wantSend,
            'sent=' + JSON.stringify(__sent.slice(before).map(function(p){ return p.text; })));
       }
-      pauseCase('turbo', 450,  '오늘은 주일입니다 여러분', true,  '초고속: 0.45초 쉼이면 보낸다');
-      pauseCase('fast',  450,  '오늘은 주일이에요 여러분', false, '빠름: 0.45초로는 아직 기다린다');
-      pauseCase('fast',  750,  '성도 여러분 환영합니다',     true,  '빠름: 0.75초면 보낸다');
+      pauseCase('turbo', 350,  '오늘은 주일입니다 여러분', true,  '초고속: 0.35초 쉼이면 보낸다');
+      pauseCase('fast',  350,  '오늘은 주일이에요 여러분', false, '빠름: 0.35초로는 아직 기다린다');
+      pauseCase('fast',  550,  '성도 여러분 환영합니다',     true,  '빠름: 0.55초면 보낸다');
       pauseCase('normal', 750,  '주님께 감사드립니다',       false, '보통: 0.75초로는 기다린다');
       pauseCase('normal', 1150, '평안을 빕니다 여러분',      true,  '보통: 1.15초면 보낸다');
       pauseCase('slow',  1150, '말씀을 함께 읽겠습니다',     false, '여유: 1.15초로는 기다린다');
@@ -272,7 +272,7 @@ def run_host():
       flushByLength(s);
       const chunk = __sent.length > before ? __sent[__sent.length - 1].text : '';
       ok('초고속: 14자 안쪽 경계에서 끊는다', chunk === '하나님은 사랑이십니다.', 'chunk=' + chunk);
-      ok('초고속 조각은 상한 22자 이내', chunk.length <= SPEEDS.ko.turbo.hardChars, 'len=' + chunk.length);
+      ok('초고속 조각은 상한 20자 이내', chunk.length <= SPEEDS.ko.turbo.hardChars, 'len=' + chunk.length);
       // 같은 문장을 여유(45자)로 두면 더 길게 붙여 보낸다
       speedKey = 'slow'; applySpeedUi();
       const s2 = { text: '하나님은 사랑이십니다. 우리를 구원하셨습니다. 이제 우리가 그 사랑 안에 함께 살아가며 주님께 영광을', sent: '', changedAt: 0 };
@@ -508,7 +508,7 @@ def run_static():
     ok('방송실 속도 선택 5개', len(opts) == 5, 'opts=' + repr(opts))
     ok('방송실 속도 값 순서', [o[0] for o in opts] == ['turbo', 'fast', 'normal', 'slow', 'final'], repr([o[0] for o in opts]))
     labels = ' | '.join(o[1] for o in opts)
-    for word in ['0.4초', '0.7초', '1.1초', '1.6초', '문장 끝']:
+    for word in ['0.3초', '0.5초', '1.1초', '1.6초', '문장 끝']:
         ok('방송실 선택지에 ' + word, word in labels, labels)
     ok('기본값 빠름 표시', '기본' in labels)
     ok('현재 단계 배지', 'id="speedChip"' in host)

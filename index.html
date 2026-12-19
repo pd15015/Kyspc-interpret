@@ -415,14 +415,16 @@ function resetAll() {
 /* ---------------- 폴링 ---------------- */
 function nextDelay() {
   // 새 문장이 없을 때는 간격을 늘려 구글 서버 호출 수를 아낀다(무료 할당량 보호).
-  if (idleMs < 20000) return 1200;
+  // v5: 활성 방은 0.8초(요청 시작 기준 주기)로 좁혀 자막이 올라오는 체감 지연을 줄인다.
+  if (idleMs < 15000) return 800;
   if (idleMs < 60000) return 2000;
   return 3000;
 }
 
 async function poll() {
+  const startedAt = Date.now();
   const url = API_BASE + '?api=poll&room=' + encodeURIComponent(ROOM) +
-              '&since=' + since + '&_=' + Date.now();
+              '&since=' + since + '&_=' + startedAt;
   let ok = false;
   try {
     const ctl = new AbortController();
@@ -461,7 +463,10 @@ async function poll() {
     dot.className = 'dot err';
     net.textContent = failCount > 2 ? '연결 재시도 중…' : '연결 확인 중…';
   }
-  setTimeout(poll, nextDelay());
+  // v5: 응답을 기다린 시간까지 주기에 포함한다. 예전에는 응답(~0.7초) 뒤에 다시 1.2초를
+  // 쉬어 실제 주기가 ~1.9초가 됐다. 이제는 '요청 시작 → 다음 요청 시작'이 nextDelay()다.
+  const wait = Math.max(0, nextDelay() - (Date.now() - startedAt));
+  setTimeout(poll, wait);
 }
 
 /* ---------------- 시작 ---------------- */

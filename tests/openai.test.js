@@ -106,7 +106,7 @@ console.log('==== 1. OpenAI 요청 본문 (payload builder) ====');
   const sb = makeSandbox();
   const payload = sb.buildOpenAIPayload_('오늘은 구속과 성화의 은혜를 나눕니다.', 'ko', 'en', [], []);
   eq('모델', payload.model, 'gpt-4o-mini');
-  eq('temperature 0.2', payload.temperature, 0.2);
+  eq('temperature 0', payload.temperature, 0);
   eq('max_tokens 300', payload.max_tokens, 300);
   eq('메시지 2개(system, user)', payload.messages.map((m) => m.role), ['system', 'user']);
   const sys = sysMsg(payload);
@@ -161,7 +161,7 @@ console.log('\n==== 2. translateText_ — OpenAI 우선 사용 ====');
   eq('Authorization Bearer', c.params.headers.Authorization, 'Bearer ' + TEST_KEY);
   eq('muteHttpExceptions', c.params.muteHttpExceptions, true);
   eq('payload model', parsePayload(c).model, 'gpt-4o-mini');
-  eq('payload temperature', parsePayload(c).temperature, 0.2);
+  eq('payload temperature', parsePayload(c).temperature, 0);
   eq('payload max_tokens', parsePayload(c).max_tokens, 300);
   ok('glossaryHits는 무료 경로와 같은 계산(은혜)', t.glossaryHits === 1, 'hits=' + t.glossaryHits);
 }
@@ -195,6 +195,52 @@ console.log('\n==== 2. translateText_ — OpenAI 우선 사용 ====');
   ok('prior context가 user 메시지에 포함', u.indexOf('Yesterday we read Joshua.') >= 0 && u.indexOf('Today is Timnath-serah.') >= 0, u);
   const sys = sysMsg(parsePayload(sb.__calls.fetch[0]));
   ok('custom glossary가 system 메시지에 포함', sys.indexOf('딤낫 세라 = Timnath-serah') >= 0);
+}
+
+/* ------------------------------------------------------------------ */
+console.log('\n==== 2-1. v5 지연시간 단축 — 용어 필터·문맥 2줄·짧은 문맥·프롬프트 경량화 ====');
+{
+  const sb = makeSandbox();
+  eq('CONTEXT_LINES 2', sb.CONTEXT_LINES, 2);
+  eq('CONTEXT_LINE_MAX 140', sb.CONTEXT_LINE_MAX, 140);
+  eq('OPENAI_TEMPERATURE 0', sb.OPENAI_TEMPERATURE, 0);
+  const all = [{ ko: '딤낫 세라', en: 'Timnath-serah' }, { ko: '길갈', en: 'Gilgal' }];
+  const rel = sb.relevantCustomPairs_('이번 주는 딤낫 세라입니다.', all, 'ko');
+  eq('문장에 나온 용어만 남긴다', rel.length, 1);
+  eq('남은 용어', rel[0].ko, '딤낫 세라');
+  eq('나온 용어가 없으면 빈 배열', sb.relevantCustomPairs_('은혜를 나눕니다.', all, 'ko'), []);
+  const relEn = sb.relevantCustomPairs_('Let us go to Gilgal today.', all, 'en');
+  eq('en→ko 는 영어 용어로 거른다', relEn.length, 1);
+  eq('en→ko 남은 용어', relEn[0].en, 'Gilgal');
+}
+{
+  const sb = makeSandbox({ props: { OPENAI_API_KEY: TEST_KEY } });
+  sb.__setFetch(() => sb.__openaiOk('This week we read Timnath-serah.'));
+  const many = [{ ko: '딤낫 세라', en: 'Timnath-serah' }];
+  for (let i = 0; i < 60; i++) many.push({ ko: '용어' + i, en: 'Term' + i });
+  sb.translateText_('이번 주는 딤낫 세라입니다.', 'ko', 'en', many);
+  const sys = sysMsg(parsePayload(sb.__calls.fetch[0]));
+  ok('관련 용어는 프롬프트에 포함', sys.indexOf('딤낫 세라 = Timnath-serah') >= 0);
+  ok('문장에 없는 용어는 프롬프트에서 뺐다', sys.indexOf('용어59 = Term59') < 0);
+  ok('시스템 프롬프트가 짧다(700자 이하)', sys.length <= 700, 'len=' + sys.length);
+}
+{
+  const sb = makeSandbox({ props: { OPENAI_API_KEY: TEST_KEY } });
+  sb.__setFetch(() => sb.__openaiOk('Grace.'));
+  const longSrc = '가'.repeat(300), longTgt = 'g'.repeat(300);
+  sb.translateText_('은혜입니다.', 'ko', 'en', null, [
+    { srcText: longSrc, tgtText: longTgt },
+    { srcText: '짧은 문맥', tgtText: 'Short context' },
+  ]);
+  const u = userMsg(parsePayload(sb.__calls.fetch[0]));
+  ok('긴 문맥 줄은 140자로 줄인다', u.indexOf('가'.repeat(140)) < 0 && u.indexOf('…') >= 0);
+  ok('짧은 문맥 줄은 그대로', u.indexOf('Original: 짧은 문맥') >= 0);
+}
+{
+  const sb = makeSandbox();
+  const lines = [1, 2, 3].map((seq) => ({ seq, src: 'ko', tgt: 'en', ko: '원문' + seq, en: 'Text' + seq }));
+  const p = sb.buildPriorLines_({ lines }, 'ko', 'en');
+  ok('기본 문맥은 최근 2줄', p.length === 2 && p[0].srcText === '원문2' && p[1].srcText === '원문3', JSON.stringify(p));
 }
 
 /* ------------------------------------------------------------------ */
@@ -290,7 +336,7 @@ console.log('\n==== 5. doGet ping · doPost 응답의 engine ====');
 {
   const sb = makeSandbox({ props: { OPENAI_API_KEY: TEST_KEY } });
   const ping = JSON.parse(sb.doGet({ parameter: { api: 'ping' } }).content);
-  eq('ping version', ping.version, 'v4 (OpenAI gpt-4o-mini 설교 통역 + 무료 폴백)');
+  eq('ping version', ping.version, sb.VERSION);
   eq('ping openaiConfigured true', ping.openaiConfigured, true);
   eq('ping engine openai', ping.engine, 'openai');
   eq('ping glossaryTerms 유지', ping.glossaryTerms, sb.BUILTIN_GLOSSARY.length);
@@ -302,7 +348,7 @@ console.log('\n==== 5. doGet ping · doPost 응답의 engine ====');
   const ping = JSON.parse(sb.doGet({ parameter: { api: 'ping' } }).content);
   eq('ping openaiConfigured false', ping.openaiConfigured, false);
   eq('ping engine google', ping.engine, 'google');
-  eq('ping version 동일', ping.version, 'v4 (OpenAI gpt-4o-mini 설교 통역 + 무료 폴백)');
+  eq('ping version 동일', ping.version, sb.VERSION);
 }
 {
   const sb = makeSandbox({ props: { OPENAI_API_KEY: TEST_KEY } });
@@ -324,6 +370,8 @@ console.log('\n==== 5. doGet ping · doPost 응답의 engine ====');
   eq('translate seq 3', res.seq, 3);
   eq('translate engine openai', res.engine, 'openai');
   eq('translate out', res.out, 'Today, we share the grace of redemption and sanctification.');
+  ok('응답에 번역 구간 시간(msTranslate)', typeof res.msTranslate === 'number' && res.msTranslate >= 0);
+  ok('응답에 서버 처리 시간(serverMs)', typeof res.serverMs === 'number' && res.serverMs >= 0);
   eq('translate ko/en', [res.ko, res.en], ['오늘은 구속과 성화의 은혜를 나눕니다.', 'Today, we share the grace of redemption and sanctification.']);
   const u = userMsg(parsePayload(sb.__calls.fetch[0]));
   ok('방의 이전 문장이 OpenAI 문맥으로 전달됨', u.indexOf('Joshua led the people.') >= 0 && u.indexOf('He obeyed God.') >= 0, u);
@@ -369,7 +417,7 @@ console.log('\n==== 5. doGet ping · doPost 응답의 engine ====');
   }).content);
   eq('verify ok', v.ok, true);
   eq('verify openaiConfigured true', v.openaiConfigured, true);
-  eq('verify version v4', v.version, 'v4 (OpenAI gpt-4o-mini 설교 통역 + 무료 폴백)');
+  eq('verify version', v.version, sb.VERSION);
 }
 {
   // clear 는 그대로 동작

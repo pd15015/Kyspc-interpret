@@ -187,8 +187,8 @@
           <div class="speedrow">
             <span>끊어 읽기 속도</span>
             <select id="speedSel">
-              <option value="turbo">① 초고속 · 0.4초 쉼</option>
-              <option value="fast">② 빠름 · 0.7초 쉼 (기본)</option>
+              <option value="turbo">① 초고속 · 0.3초 쉼</option>
+              <option value="fast">② 빠름 · 0.5초 쉼 (기본)</option>
               <option value="normal">③ 보통 · 1.1초 쉼</option>
               <option value="slow">④ 여유 · 1.6초 쉼</option>
               <option value="final">⑤ 문장 끝</option>
@@ -508,6 +508,7 @@ async function loadEngineStatus() {
 }
 
 /* ---------------- 전송 큐 ---------------- */
+const MERGE_MAX_CHARS = 220;   // 대기열이 밀릴 때 합쳐 보낼 조각의 최대 글자 수
 const queue = [];
 let pumping = false;
 
@@ -520,7 +521,15 @@ async function pump() {
   if (pumping) return;
   pumping = true;
   while (queue.length) {
-    const item = queue.shift();
+    let item = queue.shift();
+    // 대기 중인 같은 방향의 조각들은 하나로 합쳐 한 번에 보낸다(직렬 큐 적체 완화).
+    // Apps Script 왕복 고정비(~0.9초)와 프롬프트 반복을 줄여 연속 발화 때 밀리지 않는다.
+    while (item && item.action === 'translate' && queue.length &&
+           queue[0].action === 'translate' && queue[0].src === item.src && queue[0].tgt === item.tgt &&
+           norm(item.text).length + 1 + norm(queue[0].text).length <= MERGE_MAX_CHARS) {
+      const next = queue.shift();
+      item = Object.assign({}, item, { text: norm(item.text + ' ' + next.text) });
+    }
     let ok = false, res = null;
     for (let attempt = 0; attempt < 2 && !ok; attempt++) {
       try {
@@ -566,10 +575,10 @@ function flagOf(lang) { return lang === 'ko' ? '🇰🇷' : '🇺🇸'; }
 /* ---- 끊어 읽기 속도 (언어별 글자 수 기준: 영어는 한국어보다 길어서 기준을 크게) ---- */
 const SPEEDS = {
   ko: {
-    turbo:  { pause: 400,  maxChars: 14, minChars: 3, minWords: 2, hardChars: 22, label: '초고속',
-              hint: '초고속 — 말이 0.4초만 멈춰도 바로 끊어 번역합니다. 14자가 넘으면 말하는 중간에도 끊어 보냅니다.' },
-    fast:   { pause: 700,  maxChars: 22, minChars: 4, minWords: 2, hardChars: 32, label: '빠름',
-              hint: '빠름 — 말이 0.7초 멈추면 바로 끊어 번역합니다. 22자가 넘으면 말하는 중간에도 끊어 보냅니다.' },
+    turbo:  { pause: 300,  maxChars: 12, minChars: 3, minWords: 2, hardChars: 20, label: '초고속',
+              hint: '초고속 — 말이 0.3초만 멈춰도 바로 끊어 번역합니다. 12자가 넘으면 말하는 중간에도 끊어 보냅니다.' },
+    fast:   { pause: 500,  maxChars: 20, minChars: 4, minWords: 2, hardChars: 30, label: '빠름',
+              hint: '빠름 — 말이 0.5초 멈추면 바로 끊어 번역합니다. 20자가 넘으면 말하는 중간에도 끊어 보냅니다.' },
     normal: { pause: 1100, maxChars: 32, minChars: 6, minWords: 2, hardChars: 46, label: '보통',
               hint: '보통 — 말이 1.1초 멈추면 끊어 번역합니다. 32자가 넘으면 말하는 중간에도 끊어 보냅니다.' },
     slow:   { pause: 1600, maxChars: 45, minChars: 8, minWords: 2, hardChars: 64, label: '여유',
@@ -578,10 +587,10 @@ const SPEEDS = {
               hint: '문장 끝 — 문장이 완전히 끝날 때까지 기다렸다가 한 번에 번역합니다. (지연이 깁니다)' }
   },
   en: {
-    turbo:  { pause: 400,  maxChars: 28, minChars: 5, minWords: 2, hardChars: 42, label: '초고속',
-              hint: '영어 초고속 — 0.4초만 멈춰도 바로 끊고, 28자가 넘으면 단어 사이에서 끊어 번역합니다.' },
-    fast:   { pause: 700,  maxChars: 45, minChars: 8, minWords: 3, hardChars: 62, label: '빠름',
-              hint: '영어 빠름 — 0.7초 멈추면 바로 끊고, 45자가 넘으면 단어 사이에서 끊어 번역합니다.' },
+    turbo:  { pause: 300,  maxChars: 24, minChars: 5, minWords: 2, hardChars: 36, label: '초고속',
+              hint: '영어 초고속 — 0.3초만 멈춰도 바로 끊고, 24자가 넘으면 단어 사이에서 끊어 번역합니다.' },
+    fast:   { pause: 500,  maxChars: 40, minChars: 8, minWords: 3, hardChars: 55, label: '빠름',
+              hint: '영어 빠름 — 0.5초 멈추면 바로 끊고, 40자가 넘으면 단어 사이에서 끊어 번역합니다.' },
     normal: { pause: 1100, maxChars: 65, minChars: 12, minWords: 3, hardChars: 90, label: '보통',
               hint: '영어 보통 — 1.1초 멈추면 끊고, 65자가 넘으면 단어 사이에서 끊어 번역합니다.' },
     slow:   { pause: 1600, maxChars: 90, minChars: 14, minWords: 3, hardChars: 120, label: '여유',
@@ -887,7 +896,7 @@ function startRecognition() {
   catch (e) { /* 이미 시작됨 */ }
   startBtn.textContent = '■ 통역 정지';
   clearInterval(tickTimer);
-  tickTimer = setInterval(flushOnPause, 120);   // 쉼(무음) 감시
+  tickTimer = setInterval(flushOnPause, 60);    // 쉼(무음) 감시 (v5: 120→60ms, 문장 끝을 더 빨리 붙잡는다)
   keepAwake();
 }
 
