@@ -472,6 +472,20 @@ def run_host():
       setTimeout = oldST; clearTimeout = oldCT;
     })();
 
+    // --- 22. 크롬이 결과 배열을 새로 시작(인덱스 재사용)해도 새 결과를 건너뛰지 않는다 ---
+    (function(){
+      setMode('ko2en'); speedKey = 'fast'; applySpeedUi();
+      rec = buildRecognition(); wantActive = true; rec.onstart(); segs.clear(); finalWatermark = -1; __sent.length = 0;
+      rec.onresult({ resultIndex: 0, results: __mkResults([{ text: '첫 번째 문장입니다 여러분', final: true }]) });
+      rec.onresult({ resultIndex: 1, results: __mkResults([{ text: '첫 번째 문장입니다 여러분', final: true }, { text: '두 번째 문장입니다 여러분', final: true }]) });
+      const before = __sent.length;
+      // 배열이 다시 index 0 부터 시작(예전에는 watermark 에 막혀 건너뛰었음)
+      rec.onresult({ resultIndex: 0, results: __mkResults([{ text: '세 번째 새 문장이 시작됩니다', final: true }]) });
+      ok('결과 배열이 되감겨도 새 문장을 보낸다', __sent.length === before + 1 && __sent[__sent.length - 1].text === '세 번째 새 문장이 시작됩니다',
+         JSON.stringify(__sent.map(function(p){ return p.text; })));
+      wantActive = false; rec = null; segs.clear();
+    })();
+
     __out.join('\n');
     """
     code = PRELUDE + hostpre + r"""
