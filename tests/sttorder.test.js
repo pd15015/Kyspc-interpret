@@ -55,14 +55,16 @@ function post(body) {
 function poll() {
   return JSON.parse(sandbox.doGet({ parameter: { api: 'poll', room: 'ordertest', since: '0' } }).content);
 }
-function stt(cs, text) {
+function stt(cs, text, boot) {
   sttQueue.push(text);
   lastTranslatedText = text;
-  return post({
+  const body = {
     action: 'transcribe_and_translate', pin: '15015', room: 'ordertest',
     audioBase64: AUDIO_B64, mimeType: 'audio/webm', filename: 'speech.webm',
     src: 'ko', tgt: 'en', clientSeq: cs,
-  });
+  };
+  if (boot) body.clientBoot = boot;
+  return post(body);
 }
 
 let passed = 0, failed = 0;
@@ -119,6 +121,32 @@ ok('이어서 2 도 정상 저장', p.latestSeq === 9 && p.lines[8].ko === '새�
 sttQueue.push('번호 없는 문장'); lastTranslatedText = '번호 없는 문장';
 let rn = post({ action: 'transcribe_and_translate', pin: '15015', room: 'ordertest', audioBase64: AUDIO_B64, mimeType: 'audio/webm', filename: 'speech.webm', src: 'ko', tgt: 'en' });
 ok('clientSeq 없는 요청 호환', rn.ok === true && rn.seq === 10, JSON.stringify(rn));
+
+// 7) clientBoot: 같은 화면에서 늦게 도착한 지나간 번호는 저장하지 않는다(순서 어지럽힘 방지)
+post({ action: 'clear', pin: '15015', room: 'ordertest' });
+stt(1, '부트 첫 문장', 'bootA');
+// 3이 먼저 도착해 보관됨 → 2가 안 와서 8초 뒤 stale flush 로 3이 먼저 저장됨
+stt(3, '부트 셋째 문장', 'bootA');
+let raw2 = JSON.parse(cache.get('room_ordertest'));
+raw2.held['3'].at = Date.now() - 9000;
+cache.set('room_ordertest', JSON.stringify(raw2));
+stt(4, '부트 넷째 문장', 'bootA'); // 4도 보관, 3이 오래 기다려 stale flush → 3,4 저장
+p = poll();
+ok('stale flush 로 3,4 저장(2는 유실)', p.latestSeq === 3 && p.lines[1].ko === '부트 셋째 문장' && p.lines[2].ko === '부트 넷째 문장', JSON.stringify(p.lines.slice(1)));
+let late = stt(2, '부트 둘째 문장', 'bootA'); // 매우 늦게 도착
+p = poll();
+ok('늦게 도착한 2 는 late 로 돌려주고 뒤에 붙이지 않음', late.ok === true && late.late === true && p.latestSeq === 3 && p.lines.length === 3, JSON.stringify(late));
+// 8) 같은 boot 에서 새 번호 5 는 이어서 저장
+stt(5, '부트 다섯째 문장', 'bootA');
+p = poll();
+ok('이어서 5 저장', p.latestSeq === 4 && p.lines[3].ko === '부트 다섯째 문장', JSON.stringify(p.lines.slice(2)));
+// 9) 새로고침(clientBoot 변경) → 번호 1부터 다시 시작해도 정상 저장
+let nb = stt(1, '새 부트 첫 문장', 'bootB');
+p = poll();
+ok('새 clientBoot 의 1번이 새 기준으로 저장', nb.ok === true && nb.late !== true && nb.seq === 5 && p.lines[4].ko === '새 부트 첫 문장', JSON.stringify(nb));
+let nb2 = stt(2, '새 부트 둘째 문장', 'bootB');
+p = poll();
+ok('새 부트의 2번도 이어서 저장', nb2.seq === 6 && p.lines[5].ko === '새 부트 둘째 문장', JSON.stringify(nb2));
 
 console.log('\n==============================================');
 console.log('RESULT: ' + (failed ? 'FAIL' : 'ALL PASS') + ' (' + passed + ' passed, ' + failed + ' failed)');

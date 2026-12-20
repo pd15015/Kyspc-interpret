@@ -290,6 +290,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
 const API_BASE = 'https://script.google.com/macros/s/AKfycbwdJl2iOykcH8dQ_9s4IGhTK5fs4AaRTd8uwjLfhlI2wfwEI7cjvhr7mXuZlX7dM_IkKA/exec';
 const DEFAULT_LISTEN_BASE = 'https://pd15015.github.io/Kyspc-interpret/';
 const HOST_VERSION = 'AI v2';   // 방송실 AI 화면 버전(헤더 배지)
+const CLIENT_BOOT = String(Date.now()) + '-' + Math.floor(Math.random() * 1000);  // 화면을 열 때마다 새 값 — 서버가 새로고침 후 번호 재시작을 알아본다
 
 const $ = (id) => document.getElementById(id);
 const pinInput = $('pinInput'), gateError = $('gateError'), gate = $('gate'), app = $('app');
@@ -937,6 +938,7 @@ async function sendAudioBlob(blob, mimeType, durationMs) {
   const m = MODE();
   const payload = buildSttPayload(b64, mimeType || blob.type || 'audio/webm', m.src, m.tgt);
   payload.clientSeq = ++sttClientSeq;
+  payload.clientBoot = CLIENT_BOOT;
   enqueueSend(payload, { durationMs: durationMs || 0 });
 }
 
