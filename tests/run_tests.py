@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-host.html / index.html 의 스크립트를 그대로 불러와(브라우저 없이 quickjs 위에서)
+host-v55.html / host.html(host-ai.html) / index.html 의 스크립트를 그대로 불러와(브라우저 없이 quickjs 위에서)
 핵심 로직을 검증한다: 방향 설정, 인식 언어, 끊어 읽기 5단계 기준, 전송 페이로드,
 자막 언어 판정, TTS 언어·속도(0.7x~1.6x).
 """
@@ -87,7 +87,7 @@ const navigator = {};
 """
 
 def run_host():
-    src = script_of(ROOT / 'host.html', 'KYSPC 실시간 통역 · 방송실 화면')
+    src = script_of(ROOT / 'host-v55.html', 'KYSPC 실시간 통역 · 방송실 화면 (host)')
     hostpre = r"""
     // 가짜 음성 인식: lang 만 기록하고 시작/정지된다
     function FakeSR(){ this.lang=''; this.continuous=false; this.interimResults=false;
@@ -954,8 +954,9 @@ def run_static():
     def ok(name, cond, extra=''):
         out.append(('PASS' if cond else 'FAIL') + '  ' + name + (('  ' + extra) if extra else ''))
 
-    host = (ROOT / 'host.html').read_text(encoding='utf-8')
-    m = re.search(r'<select id="speedSel">(.*?)</select>', host, re.S)
+    # 2026-12-20부터 host.html 은 AI 음성인식+번역 기본 화면 — 이전 v5.5(크롬 음성인식)는 host-v55.html 에 보관
+    host_v55 = (ROOT / 'host-v55.html').read_text(encoding='utf-8')
+    m = re.search(r'<select id="speedSel">(.*?)</select>', host_v55, re.S)
     opts = re.findall(r'<option value="([^"]+)">([^<]+)</option>', m.group(1)) if m else []
     ok('방송실 속도 선택 5개', len(opts) == 5, 'opts=' + repr(opts))
     ok('방송실 속도 값 순서', [o[0] for o in opts] == ['turbo', 'fast', 'normal', 'slow', 'final'], repr([o[0] for o in opts]))
@@ -963,55 +964,57 @@ def run_static():
     for word in ['0.3초', '0.5초', '1.1초', '1.6초', '문장 끝']:
         ok('방송실 선택지에 ' + word, word in labels, labels)
     ok('기본값 빠름 표시', '기본' in labels)
-    ok('현재 단계 배지', 'id="speedChip"' in host)
-    ok('방송실 오늘 설교 용어 패널', 'id="glossPanel"' in host and 'id="glossInput"' in host and 'id="glossCount"' in host)
-    ok('용어 패널은 접이식 details', re.search(r'<details[^>]*id="glossPanel"', host) is not None)
-    ok('용어 예시 안내', '딤낫 세라=Timnath-serah' in host and '길갈=Gilgal' in host)
-    ok('용어 지우기 버튼', 'id="glossClear"' in host)
-    ok('번역 엔진 배지 요소', 'id="engineBadge"' in host)
-    ok('ping 으로 엔진 상태 확인', "?api=ping" in host and 'loadEngineStatus' in host and 'openaiConfigured' in host)
-    ok('배지 문구 OpenAI 설교 통역 / 무료 번역', 'OpenAI 설교 통역' in host and '무료 번역' in host)
-    ok('번역 타임아웃 8000ms', 'TRANSLATE_TIMEOUT_MS = 8000' in host)
-    ok('대기열 비상 상한 유지', 'QUEUE_MAX_CHARS = 6000' in host and 'trimBacklog' in host)
-    ok('음성 인식 워치독', 'watchdogCheck' in host and 'WATCHDOG_SILENCE_MS = 20000' in host and 'WATCHDOG_MAX_SESSION_MS' in host)
-    ok('대기열 문장 병합 없음(뭉침 방지)', 'MERGE_FRAGMENT_MAX' not in host and 'takeNextItem' in host)
-    ok('긴 글 문장·어미 단위 분할', 'splitLongText' in host and 'LONG_SPLIT_CHARS = 64' in host and 'splitWordsToChunks' in host)
-    ok('인식 텍스트 단어 누적·겹침 정렬(중복·스킵 방지)', 'mergeHypothesis' in host and 'alignWords' in host and 'wordNear' in host and 'heldWords' in host)
-    ok('방송실 화면 버전 표기', 'HOST_VERSION' in host and 'id="verBadge"' in host and "HOST_VERSION = 'v5.5'" in host)
-    ok('v5.5 보낸 꼬리 교체·미완성 단어 보류 구조', 'anchorAtSentTail' in host and 'tailW' in host and 'reserve' in host and 'wordScore' in host)
-    ok('v5.4 병렬 배치 구조', 'BATCH_MAX_ITEMS = 4' in host and 'BATCH_TIMEOUT_MS' in host and 'takeBatchItems' in host and 'buildBatchPayload' in host and 'addLogBatch' in host and 'sendBatch' in host)
-    ok('v5.4 대기 시간 단축 상수', 'FINAL_GRACE_MS = 550' in host and 'HELD_GRACE_MS = 550' in host)
-    ok('인식기 재생성 복구', 'rebuildRecognition' in host and 'restartFails' in host)
-    ok('재시작 상태 점 CSS', '.pulse.conn' in host and "setState('conn'" in host)
-    ok('pump 예외에도 풀림(try/finally)', 'finally {' in host and 'pumping = false' in host)
+    ok('현재 단계 배지', 'id="speedChip"' in host_v55)
+    ok('방송실 오늘 설교 용어 패널', 'id="glossPanel"' in host_v55 and 'id="glossInput"' in host_v55 and 'id="glossCount"' in host_v55)
+    ok('용어 패널은 접이식 details', re.search(r'<details[^>]*id="glossPanel"', host_v55) is not None)
+    ok('용어 예시 안내', '딤낫 세라=Timnath-serah' in host_v55 and '길갈=Gilgal' in host_v55)
+    ok('용어 지우기 버튼', 'id="glossClear"' in host_v55)
+    ok('번역 엔진 배지 요소', 'id="engineBadge"' in host_v55)
+    ok('ping 으로 엔진 상태 확인', "?api=ping" in host_v55 and 'loadEngineStatus' in host_v55 and 'openaiConfigured' in host_v55)
+    ok('배지 문구 OpenAI 설교 통역 / 무료 번역', 'OpenAI 설교 통역' in host_v55 and '무료 번역' in host_v55)
+    ok('번역 타임아웃 8000ms', 'TRANSLATE_TIMEOUT_MS = 8000' in host_v55)
+    ok('대기열 비상 상한 유지', 'QUEUE_MAX_CHARS = 6000' in host_v55 and 'trimBacklog' in host_v55)
+    ok('음성 인식 워치독', 'watchdogCheck' in host_v55 and 'WATCHDOG_SILENCE_MS = 20000' in host_v55 and 'WATCHDOG_MAX_SESSION_MS' in host_v55)
+    ok('대기열 문장 병합 없음(뭉침 방지)', 'MERGE_FRAGMENT_MAX' not in host_v55 and 'takeNextItem' in host_v55)
+    ok('긴 글 문장·어미 단위 분할', 'splitLongText' in host_v55 and 'LONG_SPLIT_CHARS = 64' in host_v55 and 'splitWordsToChunks' in host_v55)
+    ok('인식 텍스트 단어 누적·겹침 정렬(중복·스킵 방지)', 'mergeHypothesis' in host_v55 and 'alignWords' in host_v55 and 'wordNear' in host_v55 and 'heldWords' in host_v55)
+    ok('방송실 화면 버전 표기', 'HOST_VERSION' in host_v55 and 'id="verBadge"' in host_v55 and "HOST_VERSION = 'v5.5'" in host_v55)
+    ok('v5.5 보낸 꼬리 교체·미완성 단어 보류 구조', 'anchorAtSentTail' in host_v55 and 'tailW' in host_v55 and 'reserve' in host_v55 and 'wordScore' in host_v55)
+    ok('v5.4 병렬 배치 구조', 'BATCH_MAX_ITEMS = 4' in host_v55 and 'BATCH_TIMEOUT_MS' in host_v55 and 'takeBatchItems' in host_v55 and 'buildBatchPayload' in host_v55 and 'addLogBatch' in host_v55 and 'sendBatch' in host_v55)
+    ok('v5.4 대기 시간 단축 상수', 'FINAL_GRACE_MS = 550' in host_v55 and 'HELD_GRACE_MS = 550' in host_v55)
+    ok('인식기 재생성 복구', 'rebuildRecognition' in host_v55 and 'restartFails' in host_v55)
+    ok('재시작 상태 점 CSS', '.pulse.conn' in host_v55 and "setState('conn'" in host_v55)
+    ok('pump 예외에도 풀림(try/finally)', 'finally {' in host_v55 and 'pumping = false' in host_v55)
 
-    # ---- host-ai.html (v7 AI 음성인식+번역 실험 화면) ----
+    # ---- host.html / host-ai.html (v7 AI 음성인식+번역, 2026-12-20부터 host.html 이 기본) ----
+    host_now = (ROOT / 'host.html').read_text(encoding='utf-8')
     ai_path = ROOT / 'host-ai.html'
     ok('host-ai.html 존재', ai_path.exists())
-    if ai_path.exists():
-        ai = ai_path.read_text(encoding='utf-8')
-        ok('AI 화면 헤더 배지 "AI 음성인식+번역"', 'AI 음성인식+번역' in ai and 'id="aiBadge"' in ai)
-        ok('AI 화면 교회 로고', 'assets/kyspc-logo.png' in ai)
-        ok('AI 화면 성도 참여 QR·방 이름·방 비우기', 'id="qrbox"' in ai and 'id="roomInput"' in ai and 'id="clearBtn"' in ai)
-        ok('AI 화면 오늘 설교 용어 패널', 'id="glossPanel"' in ai and 'id="glossInput"' in ai and 'id="glossCount"' in ai and '딤낫 세라=Timnath-serah' in ai)
-        ok('AI 화면 한↔영 전환', 'data-mode="ko2en"' in ai and 'data-mode="en2ko"' in ai)
-        ok('AI 화면 직접 입력', 'id="manualIn"' in ai and 'id="sendBtn"' in ai)
-        ok('AI 화면 마이크 레벨 바·상태 표시', 'id="levelFill"' in ai and 'id="vadState"' in ai and '말씀 감지 중' in ai and '조용함 · 대기 중' in ai)
+    ai_cur = ai_path.read_text(encoding='utf-8') if ai_path.exists() else ''
+    ok('host.html = AI 음성인식+번역 기본 화면(host-ai.html 과 동일)', host_now == ai_cur and "HOST_VERSION = 'AI v1'" in host_now)
+    for label, ai in [('host.html', host_now), ('host-ai.html', ai_cur)]:
+        ok(label + ' AI 화면 헤더 배지 "AI 음성인식+번역"', 'AI 음성인식+번역' in ai and 'id="aiBadge"' in ai)
+        ok(label + ' AI 화면 교회 로고', 'assets/kyspc-logo.png' in ai)
+        ok(label + ' AI 화면 성도 참여 QR·방 이름·방 비우기', 'id="qrbox"' in ai and 'id="roomInput"' in ai and 'id="clearBtn"' in ai)
+        ok(label + ' AI 화면 오늘 설교 용어 패널', 'id="glossPanel"' in ai and 'id="glossInput"' in ai and 'id="glossCount"' in ai and '딤낫 세라=Timnath-serah' in ai)
+        ok(label + ' AI 화면 한↔영 전환', 'data-mode="ko2en"' in ai and 'data-mode="en2ko"' in ai)
+        ok(label + ' AI 화면 직접 입력', 'id="manualIn"' in ai and 'id="sendBtn"' in ai)
+        ok(label + ' AI 화면 마이크 레벨 바·상태 표시', 'id="levelFill"' in ai and 'id="vadState"' in ai and '말씀 감지 중' in ai and '조용함 · 대기 중' in ai)
         m3 = re.search(r'<select id="speedSel">(.*?)</select>', ai, re.S)
         ai_opts = re.findall(r'<option value="([^"]+)"[^>]*>([^<]+)</option>', m3.group(1)) if m3 else []
-        ok('AI 화면 쉼 시간 3단계(fast/normal/slow)', [o[0] for o in ai_opts] == ['fast', 'normal', 'slow'], repr(ai_opts))
+        ok(label + ' AI 화면 쉼 시간 3단계(fast/normal/slow)', [o[0] for o in ai_opts] == ['fast', 'normal', 'slow'], repr(ai_opts))
         ai_labels = ' | '.join(o[1] for o in ai_opts)
-        ok('AI 화면 쉼 시간 0.5/0.8/1.2초', '0.5초' in ai_labels and '0.8초' in ai_labels and '1.2초' in ai_labels, ai_labels)
-        ok('AI 화면 크롬 SpeechRecognition 미사용', 'webkitSpeechRecognition' not in ai and 'new SR' not in ai and 'SpeechRecognition' not in ai)
-        ok('AI 화면 MediaRecorder + getUserMedia 옵션', 'new MediaRecorder' in ai and 'navigator.mediaDevices.getUserMedia' in ai and
+        ok(label + ' AI 화면 쉼 시간 0.5/0.8/1.2초', '0.5초' in ai_labels and '0.8초' in ai_labels and '1.2초' in ai_labels, ai_labels)
+        ok(label + ' AI 화면 크롬 SpeechRecognition 미사용', 'webkitSpeechRecognition' not in ai and 'new SR' not in ai and 'SpeechRecognition' not in ai)
+        ok(label + ' AI 화면 MediaRecorder + getUserMedia 옵션', 'new MediaRecorder' in ai and 'navigator.mediaDevices.getUserMedia' in ai and
            'echoCancellation: false' in ai and 'noiseSuppression: true' in ai and 'autoGainControl: false' in ai)
-        ok('AI 화면 AudioContext/AnalyserNode', 'createMediaStreamSource' in ai and 'createAnalyser' in ai and 'getFloatTimeDomainData' in ai)
-        ok('AI 화면 transcribe_and_translate 전송', "action: 'transcribe_and_translate'" in ai and 'audioBase64' in ai and 'prevContext' in ai)
-        ok('AI 화면 직접 입력은 translate 액션', "action: 'translate'" in ai and 'buildManualPayload' in ai)
-        ok('AI 화면 VAD 분할(쉼·최대 5초)', 'createVadSegmenter' in ai and 'VAD_MAX_SEGMENT_MS = 5000' in ai and "reason: 'max'" in ai)
-        ok('AI 화면 직렬 전송 큐', 'sendQueue' in ai and 'pumpSend' in ai and 'await deliver' in ai)
-        ok('AI 화면 버전 표기', "HOST_VERSION = 'AI v1'" in ai and 'id="verBadge"' in ai)
-        ok('host.html 은 그대로(버전 v5.5)', "HOST_VERSION = 'v5.5'" in host and 'transcribe_and_translate' not in host)
+        ok(label + ' AI 화면 AudioContext/AnalyserNode', 'createMediaStreamSource' in ai and 'createAnalyser' in ai and 'getFloatTimeDomainData' in ai)
+        ok(label + ' AI 화면 transcribe_and_translate 전송', "action: 'transcribe_and_translate'" in ai and 'audioBase64' in ai and 'prevContext' in ai)
+        ok(label + ' AI 화면 직접 입력은 translate 액션', "action: 'translate'" in ai and 'buildManualPayload' in ai)
+        ok(label + ' AI 화면 VAD 분할(쉼·최대 5초)', 'createVadSegmenter' in ai and 'VAD_MAX_SEGMENT_MS = 5000' in ai and "reason: 'max'" in ai)
+        ok(label + ' AI 화면 직렬 전송 큐', 'sendQueue' in ai and 'pumpSend' in ai and 'await deliver' in ai)
+        ok(label + ' AI 화면 버전 표기', "HOST_VERSION = 'AI v1'" in ai and 'id="verBadge"' in ai)
+        ok(label + ' 안내 문구가 기본 host.html 을 가리킴', '기본 주소 <code>host.html</code>' in ai and '실험 버전(host-ai.html)' not in ai)
 
     idx = (ROOT / 'index.html').read_text(encoding='utf-8')
     ok('성도 화면 실패 백오프', 'failCount > 0' in idx and 'idleMs < 15000) return 800' in idx)
@@ -1330,22 +1333,26 @@ __out.join('\n');
 
 
 def run_host_ai():
-    """host-ai.html 의 VAD 구간 감지·payload·문맥을 quickjs 로 검증."""
-    src = script_of(ROOT / 'host-ai.html', 'KYSPC 실시간 통역 · 방송실 화면 (host-ai)')
-    ctx = quickjs.Context()
-    try:
-        ctx.eval(PRELUDE + AI_PRELUDE + src + AI_TEST)
-    except quickjs.JSException as e:
-        print('JS ERROR (host-ai):', e)
-        return False
-    result = str(ctx.eval('__out.join("\\n")'))
-    print(result)
-    return 'FAIL' not in result and 'PASS' in result
+    """host.html(기본) · host-ai.html 의 VAD 구간 감지·payload·문맥을 quickjs 로 검증."""
+    all_ok = True
+    for name in ('host.html', 'host-ai.html'):
+        src = script_of(ROOT / name, 'KYSPC 실시간 통역 · 방송실 화면 (host) — AI 음성인식+번역')
+        ctx = quickjs.Context()
+        try:
+            ctx.eval(PRELUDE + AI_PRELUDE + src + AI_TEST)
+        except quickjs.JSException as e:
+            print('JS ERROR (' + name + '):', e)
+            return False
+        result = str(ctx.eval('__out.join("\\n")'))
+        print('[' + name + ']')
+        print(result)
+        all_ok = all_ok and ('FAIL' not in result) and ('PASS' in result)
+    return all_ok
 
 
 def run_async():
     """pump() 의 비동기 동작(병합 없음·실패 후 계속·예외에도 안 멈춤)을 quickjs 로 검증."""
-    src = script_of(ROOT / 'host.html', 'KYSPC 실시간 통역 · 방송실 화면')
+    src = script_of(ROOT / 'host-v55.html', 'KYSPC 실시간 통역 · 방송실 화면 (host)')
     ctx = quickjs.Context()
     try:
         ctx.eval(PRELUDE + ASYNC_STUB + src + ASYNC_TEST)
@@ -1373,7 +1380,7 @@ def run_async():
 
 
 if __name__ == '__main__':
-    print('==== host.html ====')
+    print('==== host-v55.html (이전 v5.5) ====')
     a = run_host()
     print('\n==== index.html ====')
     b = run_listener()
@@ -1381,7 +1388,7 @@ if __name__ == '__main__':
     c = run_static()
     print('\n==== pump 비동기 ====')
     d = run_async()
-    print('\n==== host-ai.html ====')
+    print('\n==== host.html / host-ai.html (AI 음성인식+번역) ====')
     e = run_host_ai()
     print('\nRESULT:', 'ALL PASS' if (a and b and c and d and e) else 'FAILURES PRESENT')
     sys.exit(0 if (a and b and c and d and e) else 1)

@@ -8,15 +8,16 @@
 성도는 QR 코드만 찍으면 자기 폰에서 바로 볼 수 있고, 앱 설치나 로그인이 필요 없습니다.
 
 - 성도용 화면: `index.html` — `https://pd15015.github.io/Kyspc-interpret/?room=main`
-- 방송실 화면: `host.html` — `https://pd15015.github.io/Kyspc-interpret/host.html`
+- 방송실 화면(기본, **AI 음성인식+번역**, 2026-12-20부터): `host.html` — `https://pd15015.github.io/Kyspc-interpret/host.html`
+- 방송실 AI 음성인식+번역 (같은 화면, 예전 주소): `host-ai.html` — `https://pd15015.github.io/Kyspc-interpret/host-ai.html`
 - 방송실 안정 버전(용어보정): `host-stable.html` — `https://pd15015.github.io/Kyspc-interpret/host-stable.html`
-- 방송실 AI 음성인식+번역 (실험): `host-ai.html` — `https://pd15015.github.io/Kyspc-interpret/host-ai.html`
+- 이전 v5.5 (크롬 음성인식+번역, 보관용): `host-v55.html` — `https://pd15015.github.io/Kyspc-interpret/host-v55.html`
 
 ## 구성
 
 | 단계 | 사용하는 것 | 비용 |
 |---|---|---|
-| 음성 인식 | 방송실 PC의 크롬 브라우저 (Google Web Speech) | 무료 |
+| 음성 인식 | 기본 `host.html`: OpenAI `gpt-4o-mini-transcribe`(폴백 `whisper-1`) / `host-stable.html`·`host-v55.html`: 방송실 PC의 크롬 브라우저 (Google Web Speech) | AI 전사 사용량만큼 / Web Speech 무료 |
 | 번역 | OpenAI `gpt-4o-mini` 설교 통역 → 실패 시 Google Apps Script `LanguageApp.translate` 자동 폴백 | 키 사용량만큼 / 폴백 무료 |
 | 설교·성경 용어 보정 | OpenAI 프롬프트에 오늘 설교 용어를 엄격 적용 + 폴백에서는 내장 용어집·용어 보호 | — |
 | 자막 전달 | Apps Script `CacheService` + 활성 방 0.8초 폴링(응답 시간 포함 주기) | 무료 |
@@ -47,13 +48,13 @@
 2026-12-19에 v5.5와 비교해 보려고 별도 파일로 만든 방송실 화면입니다.
 
 - `aa462e6`(성경·설교 용어 보정 추가)의 `host.html` 로직을 그대로 두고, 교회 로고(`assets/kyspc-logo.png`)와 헤더 배지 **안정 버전 (용어보정)** 만 더했습니다.
-- `host.html`(v5.5)와 같은 백엔드(`Code.gs` v6 `/exec`)를 그대로 씁니다. 예전 단일 `{text, src, tgt}` POST 형식이라 v6에서 그대로 호환됩니다.
+- `host-v55.html`(v5.5)과 같은 백엔드(`Code.gs` `/exec`, 지금 v7)를 그대로 씁니다. 예전 단일 `{text, src, tgt}` POST 형식이라 지금 서버에서도 그대로 호환됩니다.
 - 방 이름 기본값은 `main` 그대로라 성도용 QR·주소(`index.html?room=main`)를 그대로 쓸 수 있습니다. 나란히 비교할 때는 방 이름만 `stabletest`처럼 바꿔 두 화면을 같은 성도 화면으로 볼 수 있습니다.
-- `host.html`(v5.5)·`index.html`·`Code.gs`는 바뀌지 않습니다.
+- 2026-12-20부터 기본 `host.html`은 AI 음성인식+번역 화면이고, `host-stable.html`·`index.html`·`Code.gs`는 바뀌지 않았습니다.
 
-## AI 음성인식+번역 버전 — `host-ai.html` (2026-12-19, 실험)
+## AI 음성인식+번역 버전 — `host.html` (기본, 2026-12-20~) · `host-ai.html` (같은 화면)
 
-크롬 음성인식(Web Speech) 대신 **OpenAI 음성 전사 + 번역**으로 통역하는 별도 방송실 화면입니다. `host.html`(v5.5)·`host-stable.html`·`index.html`은 그대로이고, 같은 백엔드 `/exec`(Apps Script **v7**)·같은 성도 화면(`index.html?room=...`)을 씁니다.
+2026-12-19에 실험용 `host-ai.html`로 만든 **OpenAI 음성 전사 + 번역** 방송실 화면을, 사용자가 12/20 주일에 고른 뒤 **기본 방송실 페이지 `host.html`로 교체**했습니다. `host-ai.html`은 예전 북마크용으로 같은 내용을 그대로 둡니다. 예전 크롬 음성인식 버전(v5.5)은 `host-v55.html`에 보관하며, 같은 백엔드 `/exec`(Apps Script **v7**)·같은 성도 화면(`index.html?room=...`)을 씁니다. **성도용 QR 주소(`index.html?room=main`)는 바뀌지 않았습니다.**
 
 - 헤더에 눈에 띄는 **`AI 음성인식+번역`** 배지가 붙습니다.
 - **무음은 서버로 보내지 않습니다**: `MediaRecorder` + Web Audio `AnalyserNode` 레벨 감지(VAD)로 실제 말소리가 있는 구간만 녹음합니다. 화면의 **마이크 입력 레벨** 막대와 `말씀 감지 중` / `조용함 · 대기 중` 표시로 상태를 볼 수 있습니다.
@@ -69,14 +70,14 @@
 2. PIN(기본 `15015`)을 넣고 들어갑니다.
 3. 맨 위에서 방향을 고릅니다 — **🇰🇷 한→영**(기본) 또는 **🇺🇸 영→한**.
 4. 화면의 QR을 성도들에게 보여 주거나, 예배 전에 스크린에 크게 띄웁니다.
-5. **[통역 시작]** 을 누르고 크롬의 마이크 사용을 **허용**합니다.
+5. **[▶ AI 통역 시작]** 을 누르고 크롬의 마이크 사용을 **허용**합니다. (Web Speech 버전 `host-stable.html`·`host-v55.html`은 **[통역 시작]**)
 6. 성도는 QR을 찍고, 필요하면 상단의 **🔊 음성** 버튼을 눌러 이어폰으로 음성을 듣습니다.
 
 믹서 연결 방법은 방송실 화면 아래 **🎚️ 교회 믹서 → PC 연결 방법**에 자세히 적혀 있습니다.
 
-## AI 화면 사용 (`host-ai.html`)
+## AI 화면 사용 (`host.html` · `host-ai.html`)
 
-1. 방송실 PC 크롬으로 `https://pd15015.github.io/Kyspc-interpret/host-ai.html`을 엽니다.
+1. 방송실 PC 크롬으로 `https://pd15015.github.io/Kyspc-interpret/host.html` (또는 예전 주소 `host-ai.html`)을 엽니다.
 2. PIN(`15015`)을 넣고 들어갑니다.
 3. **[▶ AI 통역 시작]** → 크롬의 마이크 사용을 허용합니다.
 4. **마이크 입력 레벨** 막대가 말씀할 때 올라가고 `말씀 감지 중`으로 바뀌는지 봅니다. 조용하면 `조용함 · 대기 중`입니다.
