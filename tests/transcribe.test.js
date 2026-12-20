@@ -137,7 +137,7 @@ console.log('==== 1. 버전 · ping ====');
 {
   const sb = makeSandbox();
   const ping = JSON.parse(sb.doGet({ parameter: { api: 'ping' } }).content);
-  ok('ping version v7', /^v7\b/.test(ping.version), ping.version);
+  ok('ping version v8', /^v8\b/.test(ping.version), ping.version);
   ok('ping sttModel gpt-4o-mini-transcribe', ping.sttModel === 'gpt-4o-mini-transcribe', ping.sttModel);
   ok('ping openaiConfigured', ping.openaiConfigured === true);
   eq('전사 endpoint 상수', sb.OPENAI_TRANSCRIBE_ENDPOINT, 'https://api.openai.com/v1/audio/transcriptions');

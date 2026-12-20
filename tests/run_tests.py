@@ -874,8 +874,8 @@ def run_listener():
     eq('음성 버튼 이름(영어)', voiceBtn.textContent, '🔊 English Voice: OFF');
 
     // 폴링 간격·실패 백오프 (v5)
-    failCount = 0; idleMs = 0; eq('활성 폴링 800ms', nextDelay(), 800);
-    failCount = 2; ok('연속 실패 시 간격을 늘린다', nextDelay() > 800, 'd=' + nextDelay());
+    failCount = 0; idleMs = 0; eq('활성 폴링 600ms', nextDelay(), 600);
+    failCount = 2; ok('연속 실패 시 간격을 늘린다', nextDelay() > 600, 'd=' + nextDelay());
     failCount = 0; idleMs = 20000; eq('조용해지면 2초', nextDelay(), 2000);
     idleMs = 70000; eq('더 조용해지면 3초', nextDelay(), 3000);
     failCount = 0; idleMs = 0;
@@ -991,7 +991,7 @@ def run_static():
     ai_path = ROOT / 'host-ai.html'
     ok('host-ai.html 존재', ai_path.exists())
     ai_cur = ai_path.read_text(encoding='utf-8') if ai_path.exists() else ''
-    ok('host.html = AI 음성인식+번역 기본 화면(host-ai.html 과 동일)', host_now == ai_cur and "HOST_VERSION = 'AI v1'" in host_now)
+    ok('host.html = AI 음성인식+번역 기본 화면(host-ai.html 과 동일)', host_now == ai_cur and "HOST_VERSION = 'AI v2'" in host_now)
     for label, ai in [('host.html', host_now), ('host-ai.html', ai_cur)]:
         ok(label + ' AI 화면 헤더 배지 "AI 음성인식+번역"', 'AI 음성인식+번역' in ai and 'id="aiBadge"' in ai)
         ok(label + ' AI 화면 교회 로고', 'assets/kyspc-logo.png' in ai)
@@ -1011,13 +1011,13 @@ def run_static():
         ok(label + ' AI 화면 AudioContext/AnalyserNode', 'createMediaStreamSource' in ai and 'createAnalyser' in ai and 'getFloatTimeDomainData' in ai)
         ok(label + ' AI 화면 transcribe_and_translate 전송', "action: 'transcribe_and_translate'" in ai and 'audioBase64' in ai and 'prevContext' in ai)
         ok(label + ' AI 화면 직접 입력은 translate 액션', "action: 'translate'" in ai and 'buildManualPayload' in ai)
-        ok(label + ' AI 화면 VAD 분할(쉼·최대 5초)', 'createVadSegmenter' in ai and 'VAD_MAX_SEGMENT_MS = 5000' in ai and "reason: 'max'" in ai)
-        ok(label + ' AI 화면 직렬 전송 큐', 'sendQueue' in ai and 'pumpSend' in ai and 'await deliver' in ai)
-        ok(label + ' AI 화면 버전 표기', "HOST_VERSION = 'AI v1'" in ai and 'id="verBadge"' in ai)
+        ok(label + ' AI 화면 VAD 분할(쉼·최대 3초)', 'createVadSegmenter' in ai and 'VAD_MAX_SEGMENT_MS = 3000' in ai and "reason: 'max'" in ai)
+        ok(label + ' AI 화면 동시 2건 전송 큐(clientSeq 순서 보장)', 'sendQueue' in ai and 'pumpSend' in ai and 'MAX_INFLIGHT = 2' in ai and 'clientSeq' in ai and 'deliver(item)' in ai)
+        ok(label + ' AI 화면 버전 표기', "HOST_VERSION = 'AI v2'" in ai and 'id="verBadge"' in ai)
         ok(label + ' 안내 문구가 기본 host.html 을 가리킴', '기본 주소 <code>host.html</code>' in ai and '실험 버전(host-ai.html)' not in ai)
 
     idx = (ROOT / 'index.html').read_text(encoding='utf-8')
-    ok('성도 화면 실패 백오프', 'failCount > 0' in idx and 'idleMs < 15000) return 800' in idx)
+    ok('성도 화면 실패 백오프', 'failCount > 0' in idx and 'idleMs < 15000) return 600' in idx)
     ok('성도 화면 속도 배지', 'id="rateBadge"' in idx)
     ok('성도 화면 − / + 버튼', 'id="rateDown"' in idx and 'id="rateUp"' in idx)
     m2 = re.search(r'<input type="range" id="rateRange"([^>]*)>', idx)
@@ -1248,7 +1248,7 @@ function eq(name, a, b){ ok(name, JSON.stringify(a) === JSON.stringify(b), 'got=
 eq('AI 기본 방향 src', MODE().src, 'ko'); eq('AI 기본 방향 tgt', MODE().tgt, 'en');
 eq('AI 기본 쉼 시간 보통 800ms', aiSpeedCfg().pauseMs, 800);
 eq('빠름 500ms', AI_SPEEDS.fast.pauseMs, 500); eq('보통 800ms', AI_SPEEDS.normal.pauseMs, 800); eq('여유 1200ms', AI_SPEEDS.slow.pauseMs, 1200);
-eq('최대 길이 5초', AI_SPEEDS.normal.maxMs, 5000);
+eq('최대 길이 3.5초', AI_SPEEDS.normal.maxMs, 3500); eq('빠름 최대 3초', AI_SPEEDS.fast.maxMs, 3000); eq('여유 최대 4.5초', AI_SPEEDS.slow.maxMs, 4500);
 eq('쉼 선택지 표시', speedChip.textContent, '보통');
 
 // --- 2. VAD: 무음은 시작하지 않는다 ---

@@ -154,7 +154,7 @@
   <h1>KYSPC 실시간 통역 · 방송실</h1>
   <span class="aiBadge" id="aiBadge" title="AI 음성인식(전사)+번역 모드 — 크롬 음성인식 대신 AI가 말소리를 직접 듣고 번역합니다">AI 음성인식+번역</span>
   <span class="who" id="whoLine">pd@kychurch.com · OpenAI 전사 + 번역</span>
-  <span class="ver" id="verBadge" title="방송실 화면 버전 — 새로고침하면 새 버전이 적용됩니다">AI v1</span>
+  <span class="ver" id="verBadge" title="방송실 화면 버전 — 새로고침하면 새 버전이 적용됩니다">AI v2</span>
   <span class="engine" id="engineBadge" title="번역 엔진 확인 중">번역 엔진 확인 중…</span>
 </header>
 
@@ -256,7 +256,7 @@
         <li><b>Windows 기본 입력 장치</b> — <code>설정 &gt; 시스템 &gt; 소리 &gt; 입력</code>에서 그 장치(USB 인터페이스/Line-In)를 <b>기본 입력</b>으로 선택합니다. (노트북 내장 마이크가 잡히면 잡음이 섞입니다.)</li>
         <li><b>크롬 마이크 허용</b> — [AI 통역 시작]을 누르면 크롬이 마이크 사용을 묻습니다. <b>허용</b>을 누르세요. (한 번 허용하면 다음부터는 묻지 않습니다.)</li>
         <li><b>레벨 맞추기</b> — 위 <b>마이크 입력 레벨</b> 막대가 말씀할 때 초록/주황으로 올라오고 상태가 <b>말씀 감지 중</b>으로 바뀌는지 확인하세요. 조용할 때는 <b>조용함 · 대기 중</b>으로 남고, 무음 구간은 서버로 보내지 않습니다.</li>
-        <li><b>쉼 시간 고르기</b> — 말이 0.5초(빠름)·0.8초(보통)·1.2초(여유) 멈추면 그 구간을 AI로 보내 전사·번역합니다. 계속 말하면 최대 5초마다 끊어 보냅니다.</li>
+        <li><b>쉼 시간 고르기</b> — 말이 0.5초(빠름)·0.8초(보통)·1.2초(여유) 멈추면 그 구간을 AI로 보내 전사·번역합니다. 계속 말하면 최대 3~4초마다 끊어 보냅니다.</li>
         <li><b>창을 최소화하지 마세요</b> — 마이크 녹음과 전송은 이 탭이 화면에 떠 있을 때 가장 안정적입니다.</li>
         <li><b>인터넷 필요</b> — AI 음성인식·번역은 OpenAI 서버를 사용합니다. 방송실 PC의 와이파이/랜을 확인하세요.</li>
       </ol>
@@ -289,7 +289,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
    ============================================================ */
 const API_BASE = 'https://script.google.com/macros/s/AKfycbwdJl2iOykcH8dQ_9s4IGhTK5fs4AaRTd8uwjLfhlI2wfwEI7cjvhr7mXuZlX7dM_IkKA/exec';
 const DEFAULT_LISTEN_BASE = 'https://pd15015.github.io/Kyspc-interpret/';
-const HOST_VERSION = 'AI v1';   // 방송실 AI 화면 버전(헤더 배지)
+const HOST_VERSION = 'AI v2';   // 방송실 AI 화면 버전(헤더 배지)
 
 const $ = (id) => document.getElementById(id);
 const pinInput = $('pinInput'), gateError = $('gateError'), gate = $('gate'), app = $('app');
@@ -419,6 +419,7 @@ function buildQr() {
 roomInput.addEventListener('change', () => {
   ROOM = (roomInput.value || 'main').replace(/[^a-zA-Z0-9_-]/g, '') || 'main';
   roomInput.value = ROOM;
+  sttClientSeq = 0;     // 새 방은 서버 저장 번호도 1부터 시작한다
   buildQr();
 });
 urlInput.addEventListener('change', () => {
@@ -555,12 +556,12 @@ function flagOf(lang) { return lang === 'ko' ? '🇰🇷' : '🇺🇸'; }
 
 /* ---------------- 쉼 시간 3단계 (빠름 0.5초 / 보통 0.8초 / 여유 1.2초) ---------------- */
 const AI_SPEEDS = {
-  fast:   { pauseMs: 500,  maxMs: 5000, label: '빠름',
-            hint: '빠름 — 말씀이 0.5초 멈추면 그 구간을 AI로 보내 전사·번역합니다. 계속 말하면 최대 5초마다 끊어 보냅니다.' },
-  normal: { pauseMs: 800,  maxMs: 5000, label: '보통',
-            hint: '보통 — 말씀이 0.8초 멈추면 그 구간을 AI로 보내 전사·번역합니다. 계속 말하면 최대 5초마다 끊어 보냅니다.' },
-  slow:   { pauseMs: 1200, maxMs: 5000, label: '여유',
-            hint: '여유 — 말씀이 1.2초 멈추면 그 구간을 AI로 보내 전사·번역합니다. 계속 말하면 최대 5초마다 끊어 보냅니다.' }
+  fast:   { pauseMs: 500,  maxMs: 3000, label: '빠름',
+            hint: '빠름 — 말씀이 0.5초 멈추면 그 구간을 AI로 보내 전사·번역합니다. 계속 말하면 최대 3초마다 끊어 보냅니다.' },
+  normal: { pauseMs: 800,  maxMs: 3500, label: '보통',
+            hint: '보통 — 말씀이 0.8초 멈추면 그 구간을 AI로 보내 전사·번역합니다. 계속 말하면 최대 3.5초마다 끊어 보냅니다.' },
+  slow:   { pauseMs: 1200, maxMs: 4500, label: '여유',
+            hint: '여유 — 말씀이 1.2초 멈추면 그 구간을 AI로 보내 전사·번역합니다. 계속 말하면 최대 4.5초마다 끊어 보냅니다.' }
 };
 const AI_SPEED_KEYS = ['fast', 'normal', 'slow'];
 function resolveAiSpeed(v) { return AI_SPEED_KEYS.indexOf(v) >= 0 ? v : 'normal'; }
@@ -631,7 +632,7 @@ const VAD_MIN_RMS = 0.012;          // 적응형 기준의 하한
 const VAD_MAX_RMS = 0.12;           // 적응형 기준의 상한
 const VAD_NOISE_MULT = 3;           // 바닥 잡음의 3배를 넘으면 말소리로 본다
 const VAD_MIN_VOICED_MS = 120;      // 이만큼은 말소리가 있어야 전송한다(짧은 잡음음 버림)
-const VAD_MAX_SEGMENT_MS = 5000;    // 연속 발화 최대 길이 — 넘으면 끊어 보낸다
+const VAD_MAX_SEGMENT_MS = 3000;    // 연속 발화 최대 길이 — 넘으면 끊어 보낸다(v2: 5초→3초, 대기·전사 시간 단축)
 const VAD_LEVEL_FULL_RMS = 0.16;    // 레벨 바 100% 기준
 
 function computeRms(buf) {
@@ -795,28 +796,29 @@ function vadTick() {
   }
 }
 
-/* ---------------- 전송 큐 (직렬 · 순서 보장) ---------------- */
-const STT_TIMEOUT_MS = 45000;      // 전사 + 번역 한 건의 타임아웃
+/* ---------------- 전송 큐 (동시 2건 · 순서 보장) ---------------- */
+/* v2: 한 건이 끝나기를 기다리지 않고 최대 2건을 동시에 보낸다(연속 발화 때 대기열이 밀려
+   지연이 쌓이는 것을 막는다). 순서는 clientSeq 로 서버가 맞춰 저장한다. */
+const STT_TIMEOUT_MS = 20000;      // 전사 + 번역 한 건의 타임아웃
 const TRANSLATE_TIMEOUT_MS = 15000; // 직접 입력 번역 타임아웃
+const MAX_INFLIGHT = 2;            // 동시에 보내는 요청 수
 const sendQueue = [];
-let sending = false;
+let inflight = 0;
+let sttClientSeq = 0;              // 방송실 화면이 매기는 STT 요청 번호(서버 저장 순서 보장용)
 
 function enqueueSend(payload, meta) {
   sendQueue.push({ payload: payload, meta: meta || {} });
   pumpSend();
 }
 
-async function pumpSend() {
-  if (sending) return;
-  sending = true;
-  try {
-    while (sendQueue.length) {
-      const item = sendQueue.shift();
-      await deliver(item);
-    }
-  } finally {
-    sending = false;
-    if (sendQueue.length) setTimeout(pumpSend, 0);
+function pumpSend() {
+  while (inflight < MAX_INFLIGHT && sendQueue.length) {
+    const item = sendQueue.shift();
+    inflight++;
+    deliver(item).catch(() => {}).then(() => {
+      inflight--;
+      pumpSend();
+    });
   }
 }
 
@@ -934,6 +936,7 @@ async function sendAudioBlob(blob, mimeType, durationMs) {
   catch (e) { countFail(); addLog('(음성 조각)', '(오디오 읽기 실패)', true, MODE().src, MODE().tgt, null); return; }
   const m = MODE();
   const payload = buildSttPayload(b64, mimeType || blob.type || 'audio/webm', m.src, m.tgt);
+  payload.clientSeq = ++sttClientSeq;
   enqueueSend(payload, { durationMs: durationMs || 0 });
 }
 
@@ -1106,6 +1109,7 @@ $('clearBtn').addEventListener('click', async () => {
     const j = await api({ action: 'clear' });
     if (j && j.ok) {
       recentLines.length = 0;
+      sttClientSeq = 0;
       setErr('방을 비웠습니다.');
       setTimeout(() => setErr(''), 2500);
     }
