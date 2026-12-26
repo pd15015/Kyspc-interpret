@@ -9,6 +9,7 @@
 
 - 성도용 화면: `index.html` — `https://pd15015.github.io/Kyspc-interpret/?room=main`
 - 방송실 화면(기본, **AI 음성인식+번역**, 2026-12-20부터): `host.html` — `https://pd15015.github.io/Kyspc-interpret/host.html`
+- **폰 원격 리모컨**(ON / Pause / OFF, 2026-12-26): `remote.html` — `https://pd15015.github.io/Kyspc-interpret/remote.html` (PIN `15015`)
 - 방송실 AI 음성인식+번역 (같은 화면, 예전 주소): `host-ai.html` — `https://pd15015.github.io/Kyspc-interpret/host-ai.html`
 - 방송실 안정 버전(용어보정): `host-stable.html` — `https://pd15015.github.io/Kyspc-interpret/host-stable.html`
 - 이전 v5.5 (크롬 음성인식+번역, 보관용): `host-v55.html` — `https://pd15015.github.io/Kyspc-interpret/host-v55.html`
@@ -132,9 +133,25 @@
 - **음성 속도**: 성도 화면 위쪽의 Speed 컨트롤(0.7x~1.6x)입니다. 어르신께는 0.8x, 빨리 읽어야 할 때는 1.4x가 편합니다.
 - **방 이름**: 여러 예배를 동시에 통역할 때는 `host.html`에서 방 이름을 바꾸고, 그 방의 QR을 따로 띄우면 됩니다.
 
+## 폰 원격 리모컨 (`remote.html`) — 2026-12-26 · `AI v2.1` · Code.gs v8.2
+
+폰에서 방송실 PC(`host.html`)의 통역을 3단계로 조절합니다. PIN `15015`로 들어가며, 한 번 들어가면 그 폰에 기억됩니다.
+
+| 버튼 | `mode` | 방송실 PC 동작 |
+|---|---|---|
+| ▶️ **통역 켜기 / 재개 (ON)** | `on` | 듣기 시작 + OpenAI 전사·번역 |
+| ⏸️ **일시정지 (Pause)** | `pause` | 대기 상태 — 마이크·녹음·전송을 즉시 멈춰 AI 호출 0원. ON을 누르면 즉시 재개 |
+| ⏹️ **통역 끄기 (OFF)** | `off` | 방송 세션 종료 — 화면은 열린 채 `remote_state`를 계속 확인, ON을 누르면 다시 시작 |
+
+- `host.html`·`host-ai.html`은 2.5초마다 `?api=remote_state&room=…&role=host&active=1|0` 를 물어 `mode`를 받습니다. `pause`/`off`면 mic·MediaRecorder·VAD·대기 중인 전송을 바로 멈추고(남은 조각도 버림 — OpenAI 호출 없음) 헤더에 `📱 원격 일시정지`/`📱 원격 OFF` 칩과 `⏸️ 폰에서 일시정지됨 (Pause)` / `⏹️ 폰에서 통역 꺼짐 (OFF)` 배너를 띄웁니다. `on`이 오면 스스로 재개합니다. 방송실 PC에서 직접 정지한 뒤에는 임의로 켜지 않습니다(직접 시작을 누르면 서버 상태를 `on`으로 되돌리고 시작).
+- `remote.html`은 3초마다 `?api=remote_state`를 읽어 현재 상태(🟢 ON / ⏸️ Pause / ⏹️ OFF), 방송실 PC 연결(`hostLastSeen` 12초 이내), 마지막 변경 시각을 보여줍니다. 성도용 QR 주소(`index.html?room=main`)와 `/exec` 주소는 그대로입니다.
+- 상태는 `CacheService`(6시간)에 두고 `PropertiesService`(`REMOTE_STATE_<room>`)에도 백업해 캐시가 비워져도 유지됩니다. 예전 `paused:true|false` 요청은 `pause`/`on`으로 받아들입니다.
+
 ## 서버 API (`Code.gs`)
 
 - `GET  ?api=ping` → `{ ok, version, pairs: ['ko>en','en>ko'], glossaryTerms, openaiConfigured, engine }`
+- `GET  ?api=remote_state&room=main[&role=host&active=1|0][&callback=fn]` → `{ ok, room, mode:'on'|'pause'|'off', paused, updatedAt, hostLastSeen, hostActive, hostOnline }` (`role=host`는 방송실 PC heartbeat, `callback`은 JSONP)
+- `POST { action:'set_remote_state', pin, room, mode:'on'|'pause'|'off' }` (예전 `paused:true|false` 도 허용) → 갱신된 상태 객체
 - `GET  ?api=poll&room=main&since=12` → `{ ok, latestSeq, lines, interim }` — 문장마다 `src`·`tgt`·`ko`·`en`
 - `POST { action:'translate', pin, room, src, tgt, text, glossary? }` → `{ ok, seq, src, tgt, ko, en, glossaryHits, engine }`
 - `POST { action:'translate', pin, room, items: [{ text, src, tgt | dir }, ...], glossary? }` (v6 병렬 배치) → `{ ok, count, results: [{ ok, seq, src, tgt, ko, en, engine }...], serverMs }` — 항목들을 `fetchAll`로 동시 번역하고 원래 순서대로 각각 별도 `seq`로 저장합니다. `dir`은 `'ko>en'`/`'en>ko'` 또는 `{src, tgt}` 이고, 생략하면 `src`·`tgt`(없으면 요청의 `src`·`tgt`)를 씁니다.

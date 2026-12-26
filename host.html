@@ -149,6 +149,18 @@
   .vadfill{height:100%;width:0%;border-radius:999px;background:linear-gradient(90deg,#2fbd83,#4da3ff);transition:width .08s linear}
   .vadbox.on .vadfill{background:linear-gradient(90deg,#3ddc97,#ffb020)}
   .logitem .meta{font-size:11px;color:#7f92b6;margin-top:5px}
+
+  /* v2.1 폰 원격 ON/OFF 리모컨 연동 */
+  header .remoteChip{font-size:11.5px;font-weight:800;border-radius:999px;padding:4px 10px;white-space:nowrap;
+    border:1px solid var(--line);background:#0e1729;color:#8ea4cc;margin-left:8px}
+  header .remoteChip.on{background:#17382c;border-color:#2a6b50;color:#8af0c4}
+  header .remoteChip.pause{background:#3a2f17;border-color:#7a5b23;color:#ffd98a}
+  header .remoteChip.off{background:#3a2230;border-color:#5a3040;color:#ffb3c4}
+  @media (max-width:640px){header .remoteChip{font-size:10px;padding:3px 8px}}
+  .remoteBanner{margin:0 0 12px;padding:12px 14px;border-radius:12px;font-size:14.5px;font-weight:800;line-height:1.45;
+    background:#3a2230;border:1px solid #7a3b52;color:#ffd0dc}
+  .remoteBanner.pause{background:#3a2f17;border-color:#7a5b23;color:#ffd98a}
+  .remoteBanner[hidden]{display:none}
 </style>
 </head>
 
@@ -157,7 +169,8 @@
   <h1>KYSPC 실시간 통역 · 방송실</h1>
   <span class="aiBadge" id="aiBadge" title="AI 음성인식(전사)+번역 모드 — 크롬 음성인식 대신 AI가 말소리를 직접 듣고 번역합니다">AI 음성인식+번역</span>
   <span class="who" id="whoLine">pd@kychurch.com · OpenAI 전사 + 번역</span>
-  <span class="ver" id="verBadge" title="방송실 화면 버전 — 새로고침하면 새 버전이 적용됩니다">AI v2</span>
+  <span class="ver" id="verBadge" title="방송실 화면 버전 — 새로고침하면 새 버전이 적용됩니다">AI v2.1</span>
+  <span class="remoteChip" id="remoteChip" title="폰 리모컨이 켜고 끄는 통역 상태 (2.5초마다 확인)">📱 원격 …</span>
   <span class="engine" id="engineBadge" title="번역 엔진 확인 중">번역 엔진 확인 중…</span>
 </header>
 
@@ -197,6 +210,7 @@
       <div>
         <section class="panel">
           <h2>AI 통역 방송</h2>
+          <div class="remoteBanner" id="remoteBanner" hidden>⏸️ 폰에서 일시정지됨 (Pause) — 폰 리모컨에서 ▶️ 통역 켜기를 누르면 이 PC가 다시 듣기 시작합니다.</div>
           <div class="modes" role="group" aria-label="통역 방향">
             <button class="modebtn on" data-mode="ko2en" aria-pressed="true">🇰🇷 한→영<span>한국어 말씀 → 영어 자막·음성</span></button>
             <button class="modebtn" data-mode="en2ko" aria-pressed="false">🇺🇸 영→한<span>영어 말씀 → 한국어 자막·음성</span></button>
@@ -292,7 +306,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
    ============================================================ */
 const API_BASE = 'https://script.google.com/macros/s/AKfycbwdJl2iOykcH8dQ_9s4IGhTK5fs4AaRTd8uwjLfhlI2wfwEI7cjvhr7mXuZlX7dM_IkKA/exec';
 const DEFAULT_LISTEN_BASE = 'https://pd15015.github.io/Kyspc-interpret/';
-const HOST_VERSION = 'AI v2';   // 방송실 AI 화면 버전(헤더 배지)
+const HOST_VERSION = 'AI v2.1';   // 방송실 AI 화면 버전(헤더 배지) — v2.1: 폰 원격 ON/OFF
 const CLIENT_BOOT = String(Date.now()) + '-' + Math.floor(Math.random() * 1000);  // 화면을 열 때마다 새 값 — 서버가 새로고침 후 번호 재시작을 알아본다
 
 const $ = (id) => document.getElementById(id);
@@ -362,6 +376,7 @@ async function enterApp() {
   buildQr();
   applyModeUi();
   refreshGlossaryUi();
+  startRemotePolling();
 }
 
 $('pinBtn').addEventListener('click', async () => {
@@ -424,6 +439,9 @@ roomInput.addEventListener('change', () => {
   ROOM = (roomInput.value || 'main').replace(/[^a-zA-Z0-9_-]/g, '') || 'main';
   roomInput.value = ROOM;
   sttClientSeq = 0;     // 새 방은 서버 저장 번호도 1부터 시작한다
+  remoteMode = 'on'; wasRemotePaused = false;
+  updateRemoteUi('on');
+  if (PIN) pollRemoteState();   // 새 방의 리모컨 상태를 바로 확인
   buildQr();
 });
 urlInput.addEventListener('change', () => {
@@ -609,7 +627,14 @@ function setMode(key) {
   const m = MODE();
   setState(wantActive ? 'live' : '', wantActive
     ? (m.name + ' 모드로 전환 — 말씀을 감지하면 자동으로 전사·번역합니다')
-    : ('대기 중 — ' + m.name + ' · 쉼 ' + aiSpeedCfg().label + ' 기준으로 준비되었습니다'));
+    : (remoteMode !== 'on' ? remotePausedLine(remoteMode)
+      : ('대기 중 — ' + m.name + ' · 쉼 ' + aiSpeedCfg().label + ' 기준으로 준비되었습니다')));
+}
+
+function remotePausedLine(mode) {
+  return mode === 'off'
+    ? '⏹️ 폰에서 통역 꺼짐 (OFF) — 폰에서 ▶️ 켜기를 누르면 다시 시작합니다'
+    : '⏸️ 폰에서 일시정지됨 (Pause) — 폰에서 ▶️ 켜기를 누르면 즉시 재개합니다';
 }
 document.querySelectorAll('.modebtn').forEach((b) => {
   b.addEventListener('click', () => setMode(b.dataset.mode));
@@ -751,9 +776,14 @@ function startRecorder() {
   }
 }
 
-function stopRecorder() {
+/* discard=true 이면 남은 조각을 서버로 보내지 않고 버린다(원격 OFF 즉시 $0 — OpenAI 호출 없음). */
+function stopRecorder(discard) {
   if (!mediaRec) return;
   const mr = mediaRec;
+  if (discard) {
+    mr.ondataavailable = null;
+    mr.onstop = () => { if (mediaRec === mr) mediaRec = null; };
+  }
   try { if (mr.state !== 'inactive') mr.stop(); } catch (e) { try { mr.stop(); } catch (e2) {} }
 }
 
@@ -1005,28 +1035,142 @@ async function startAi() {
   keepAwake();
 }
 
-function stopAi() {
+/* 마이크·녹음·VAD를 내린다. discardPending=true 면 대기 중인 전송도 비운다(원격 OFF). */
+function haltAi(discardPending) {
   wantActive = false;
   clearInterval(vadTimer); vadTimer = null;
   if (segmenter) {
-    if (segmenter.isActive()) stopRecorder();   // 남은 구간은 마지막 조각으로 보낸다
+    if (segmenter.isActive()) stopRecorder(!!discardPending);   // 남은 구간은 마지막 조각으로 보낸다(원격 OFF는 버림)
     segmenter = null;
   }
-  if (mediaRec) stopRecorder();
+  if (mediaRec) stopRecorder(!!discardPending);
+  if (discardPending) sendQueue.length = 0;
   if (stream) { try { stream.getTracks().forEach((t) => t.stop()); } catch (e) {} stream = null; }
   if (audioCtx) { try { audioCtx.close(); } catch (e) {} audioCtx = null; }
   analyser = null; analyserBuf = null;
   updateLevelUi(0);
   setVadState(false, '조용함 · 대기 중');
+}
+
+function stopAi() {
+  wasRemotePaused = false;
+  haltAi(false);
   setState('', '정지됨 — AI 통역 시작을 누르면 다시 시작합니다');
   startBtn.textContent = '▶ AI 통역 시작';
   showLiveKo('');
 }
 
-startBtn.addEventListener('click', () => {
-  if (wantActive) stopAi();
-  else startAi();
+/* 폰 리모컨에서 pause/off — 마이크·녹음·대기 중인 전송을 바로 멈춰 OpenAI 호출을 0으로 만든다.
+   pause = 잠시 대기(찬양·헌금·광고), off = 방송 세션 종료.
+   둘 다 이 페이지는 열린 채 remote_state 를 계속 확인하다가, 폰에서 ON 이 오면 스스로 다시 시작한다. */
+function pauseByRemote(mode) {
+  haltAi(true);
+  setState('', remotePausedLine(mode));
+  startBtn.textContent = '▶ AI 통역 시작';
+  showLiveKo('');
+}
+
+startBtn.addEventListener('click', async () => {
+  if (wantActive) { stopAi(); return; }
+  if (remoteMode !== 'on') {
+    // 폰 리모컨이 pause/off인데 방송실 PC에서 직접 시작을 눌렀다 — 서버 상태를 ON 으로 되돌리고 시작한다.
+    const ok = await setRemoteMode('on');
+    if (!ok) {
+      setErr('폰 리모컨이 ' + (remoteMode === 'off' ? 'OFF' : '일시정지(Pause)') +
+        ' 상태입니다. 폰에서 ▶️ 통역 켜기를 누르거나 잠시 후 다시 시도해 주세요.');
+      return;
+    }
+    remoteMode = 'on'; wasRemotePaused = false;
+    updateRemoteUi('on');
+    setErr('');
+  }
+  startAi();
 });
+
+/* ---------------- 폰 원격 ON / PAUSE / OFF (remote.html) ---------------- */
+/* 방송실 PC는 2.5초마다 remote_state 를 물어 폰 리모컨의 3단계 상태를 받는다.
+   on = 듣기·전송, pause = 대기(즉시 중지·$0), off = 방송 종료.
+   pause/off → 마이크·녹음·전송을 멈춤(OpenAI 호출 0원), 다시 on 이 되면 스스로 재개한다. */
+const REMOTE_POLL_MS = 2500;
+let remoteMode = 'on';           // 서버(폰 리모컨)가 정한 현재 상태: 'on' | 'pause' | 'off'
+let wasRemotePaused = false;     // 이 PC가 원격 pause/off 때문에 멈춘 상태인지
+let remotePollTimer = null;
+let remotePollBusy = false;
+const remoteChip = $('remoteChip'), remoteBanner = $('remoteBanner');
+
+function remoteModeFromState(j) {
+  if (j && (j.mode === 'on' || j.mode === 'pause' || j.mode === 'off')) return j.mode;
+  return (j && j.paused) ? 'pause' : 'on';   // 예전 paused:true/false 응답 호환
+}
+
+function updateRemoteUi(mode) {
+  mode = (mode === 'pause' || mode === 'off') ? mode : 'on';
+  if (remoteChip) {
+    remoteChip.textContent = mode === 'on' ? '📱 원격 ON' : (mode === 'pause' ? '📱 원격 일시정지' : '📱 원격 OFF');
+    remoteChip.classList.toggle('on', mode === 'on');
+    remoteChip.classList.toggle('pause', mode === 'pause');
+    remoteChip.classList.toggle('off', mode === 'off');
+    remoteChip.title = mode === 'on'
+      ? '폰 리모컨 상태: 통역 켜짐 (2.5초마다 확인)'
+      : (mode === 'pause'
+        ? '폰 리모컨에서 일시정지 — 마이크·OpenAI 호출을 멈춥니다 (Pause)'
+        : '폰 리모컨에서 통역을 껐습니다 (OFF) — 마이크·OpenAI 호출을 멈춥니다');
+  }
+  if (remoteBanner) {
+    remoteBanner.hidden = (mode === 'on');
+    remoteBanner.classList.toggle('pause', mode === 'pause');
+    remoteBanner.textContent = mode === 'off'
+      ? '⏹️ 폰에서 통역 꺼짐 (OFF) — 방송실 PC 송출이 멈췄습니다. 폰 리모컨에서 ▶️ 통역 켜기를 누르면 다시 시작합니다.'
+      : '⏸️ 폰에서 일시정지됨 (Pause) — 방송실 PC는 대기 상태이고 AI 호출은 멈춥니다($0). 폰에서 ▶️ 통역 켜기를 누르면 즉시 재개합니다.';
+  }
+}
+
+async function pollRemoteState() {
+  if (!PIN || remotePollBusy) return;
+  remotePollBusy = true;
+  try {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 6000);
+    let j = null;
+    try {
+      const active = (wantActive && remoteMode === 'on') ? '1' : '0';
+      const r = await fetch(API_BASE + '?api=remote_state&room=' + encodeURIComponent(ROOM) +
+        '&role=host&active=' + active + '&t=' + Date.now(),
+        { method: 'GET', redirect: 'follow', signal: ctl.signal });
+      j = await r.json();
+    } finally { clearTimeout(timer); }
+    if (j && j.ok) applyRemoteState(j);
+  } catch (e) {
+    // 네트워크가 잠깐 끊겨도 현재 상태를 유지한다
+  } finally {
+    remotePollBusy = false;
+  }
+}
+
+function applyRemoteState(j) {
+  const mode = remoteModeFromState(j);
+  remoteMode = mode;
+  updateRemoteUi(mode);
+  if (mode !== 'on') {
+    if (wantActive) { wasRemotePaused = true; pauseByRemote(mode); }
+  } else if (wasRemotePaused) {
+    wasRemotePaused = false;
+    if (!wantActive) startAi();     // 폰에서 다시 켬 → 방송실 PC 자동 재개
+  }
+}
+
+function startRemotePolling() {
+  clearInterval(remotePollTimer);
+  pollRemoteState();
+  remotePollTimer = setInterval(pollRemoteState, REMOTE_POLL_MS);
+}
+
+async function setRemoteMode(mode) {
+  try {
+    const j = await api({ action: 'set_remote_state', mode: mode }, 15000);
+    return !!(j && j.ok);
+  } catch (e) { return false; }
+}
 
 /* ---------------- 기록 ---------------- */
 function addLog(srcText, trText, isFail, src, tgt, meta) {

@@ -991,7 +991,7 @@ def run_static():
     ai_path = ROOT / 'host-ai.html'
     ok('host-ai.html 존재', ai_path.exists())
     ai_cur = ai_path.read_text(encoding='utf-8') if ai_path.exists() else ''
-    ok('host.html = AI 음성인식+번역 기본 화면(host-ai.html 과 동일)', host_now == ai_cur and "HOST_VERSION = 'AI v2'" in host_now)
+    ok('host.html = AI 음성인식+번역 기본 화면(host-ai.html 과 동일)', host_now == ai_cur and "HOST_VERSION = 'AI v2.1'" in host_now)
     for label, ai in [('host.html', host_now), ('host-ai.html', ai_cur)]:
         ok(label + ' AI 화면 헤더 배지 "AI 음성인식+번역"', 'AI 음성인식+번역' in ai and 'id="aiBadge"' in ai)
         ok(label + ' AI 화면 교회 로고', 'assets/kyspc-logo.png' in ai)
@@ -1013,8 +1013,28 @@ def run_static():
         ok(label + ' AI 화면 직접 입력은 translate 액션', "action: 'translate'" in ai and 'buildManualPayload' in ai)
         ok(label + ' AI 화면 VAD 분할(쉼·최대 3초)', 'createVadSegmenter' in ai and 'VAD_MAX_SEGMENT_MS = 3000' in ai and "reason: 'max'" in ai)
         ok(label + ' AI 화면 동시 2건 전송 큐(clientSeq 순서 보장)', 'sendQueue' in ai and 'pumpSend' in ai and 'MAX_INFLIGHT = 2' in ai and 'clientSeq' in ai and 'deliver(item)' in ai)
-        ok(label + ' AI 화면 버전 표기', "HOST_VERSION = 'AI v2'" in ai and 'id="verBadge"' in ai)
+        ok(label + ' AI 화면 버전 표기', "HOST_VERSION = 'AI v2.1'" in ai and 'id="verBadge"' in ai)
+        ok(label + ' 원격 리모컨 폴링(2.5초·remote_state·role=host)', 'REMOTE_POLL_MS = 2500' in ai and 'api=remote_state' in ai and 'role=host' in ai and 'applyRemoteState' in ai)
+        ok(label + ' 원격 3단계(on/pause/off) 배지·배너', 'remoteMode' in ai and 'pauseByRemote' in ai and "remoteChip" in ai and 'remoteBanner' in ai and '일시정지됨 (Pause)' in ai and '통역 꺼짐 (OFF)' in ai)
+        ok(label + ' 원격 OFF 즉시 중지(전송 버리고 stopRecorder)', 'stopRecorder(!!discardPending)' in ai and 'sendQueue.length = 0' in ai and 'wasRemotePaused' in ai)
         ok(label + ' 안내 문구가 기본 host.html 을 가리킴', '기본 주소 <code>host.html</code>' in ai and '실험 버전(host-ai.html)' not in ai)
+
+    # ---- remote.html (폰 원격 ON / PAUSE / OFF 리모컨) ----
+    rpath = ROOT / 'remote.html'
+    ok('remote.html 존재', rpath.exists())
+    rem = rpath.read_text(encoding='utf-8') if rpath.exists() else ''
+    ok('리모컨 교회 로고·아이콘·manifest', 'assets/kyspc-logo.png' in rem and 'assets/icons/icon-192.png' in rem and 'manifest.webmanifest' in rem)
+    ok('리모컨 3단계 버튼(on/pause/off)', rem.count('data-mode="on"') >= 1 and rem.count('data-mode="pause"') >= 1 and rem.count('data-mode="off"') >= 1)
+    ok('리모컨 버튼 문구', '통역 켜기 / 재개 (ON)' in rem and '일시정지 (Pause)' in rem and '통역 끄기 (OFF)' in rem)
+    ok('리모컨 PIN 잠금·저장', 'id="pinInput"' in rem and 'kh_remote_pin' in rem and "action: 'verify'" in rem)
+    ok('리모컨 set_remote_state mode 전송', "action: 'set_remote_state'" in rem and 'mode: mode' in rem)
+    ok('리모컨 remote_state 3초 폴링', 'POLL_MS = 3000' in rem and 'api=remote_state' in rem)
+    ok('리모컨 방 선택 main · ?room=', "'main'" in rem and "search).get('room')" in rem)
+    ok('리모컨 방송실 PC 연결 판정 12초', 'HOST_STALE_MS = 12000' in rem and '방송실 PC 연결됨' in rem and '방송실 PC 대기/꺼짐' in rem)
+    ok('리모컨 3단계 상태 문구', '통역 켜짐 (ON)' in rem and '일시정지 (Pause)' in rem and '통역 꺼짐 (OFF)' in rem)
+    ok('리모컨이 /exec 주소와 같은 백엔드 사용', 'AKfycbwdJl2iOykcH8dQ_9s4IGhTK5fs4AaRTd8uwjLfhlI2wfwEI7cjvhr7mXuZlX7dM_IkKA' in rem)
+    ok('리모컨 성도 화면 링크·복사', 'index.html?room=' in rem and 'copyLinkBtn' in rem)
+    ok('리모컨에 OpenAI 키 없음', 'OPENAI_API_KEY' not in rem and 'sk-' not in rem)
 
     idx = (ROOT / 'index.html').read_text(encoding='utf-8')
     ok('성도 화면 실패 백오프', 'failCount > 0' in idx and 'idleMs < 15000) return 600' in idx)
