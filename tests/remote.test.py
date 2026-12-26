@@ -1,21 +1,25 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-v8.2 폰 원격 ON / PAUSE / OFF 리모컨 로직 테스트 (quickjs, Python)
+v8.2 폰 원격 ON / PAUSE / OFF 리모컨 + AI v2.2 폰에서 방송 시작(원격 ON) 로직 테스트 (quickjs, Python)
 
  1) Code.gs — remote_state / host_ping / set_remote_state
     · 핀 오류 거절, on→pause→off→on 3단계, paused:true/false 하위 호환
+    · 이미 on 이어도 set_remote_state {mode:'on'} 재전송 시 updatedAt 이 새로 올라감
     · role=host heartbeat(hostLastSeen·hostActive·hostOnline), 캐시 비움 뒤 Properties 백업 복구
     · JSONP callback, 기존 ping/poll/verify 유지, 다른 방(main) 미접촉
  2) host.html — applyRemoteState 상태 기계
     · pause/off → 즉시 halt(원격 플래그), on → 자동 재개, 수동 정지는 재개하지 않음
+    · 첫 성공 폴링은 updatedAt 기준선만 기록(지난 mode:'on' 로 자동 시작 안 함)
+    · 새 updatedAt 으로 올라온 ON 만 startAi(true) 자동 시작, 실패해도 재시도 폭주 없음
     · 예전 paused:true/false 응답 호환, 배지/배너 문구
- 3) remote.html — 3단계 모드 매핑(MODE_INFO·modeFromState)
+ 3) remote.html — 3단계 모드 매핑(MODE_INFO·modeFromState) + 방송 시작 버튼(buttonStateFor)
 """
 import json
 import os
 import re
 import sys
+import time
 
 import quickjs
 
@@ -154,6 +158,15 @@ r = post({'action': 'set_remote_state', 'pin': '15015', 'room': ROOM, 'mode': 'o
 ok('mode=on → paused false', r.get('ok') is True and r.get('mode') == 'on' and r.get('paused') is False, r)
 ok('updatedAt 갱신', r.get('updatedAt', 0) >= t_pause, r)
 
+# 이미 on 인데 다시 mode=on (폰에서 '방송 시작') → updatedAt 이 새로 올라간다
+time.sleep(0.01)
+r_on2 = post({'action': 'set_remote_state', 'pin': '15015', 'room': ROOM, 'mode': 'on'})
+ok('이미 on 에서 다시 mode=on → updatedAt 새로 올라감(방송 시작 신호)',
+   r_on2.get('ok') is True and r_on2.get('mode') == 'on' and r_on2.get('paused') is False and
+   r_on2.get('updatedAt', 0) > r.get('updatedAt', 0), r_on2)
+s_on2, _ = get(api='remote_state', room=ROOM)
+ok('GET remote_state 도 새 updatedAt 을 읽음', s_on2.get('updatedAt') == r_on2.get('updatedAt'), s_on2)
+
 # 예전 paused 만 있는 상태 객체 호환
 ctx.eval("__cache['remote_legacyroom'] = JSON.stringify({paused:true, updatedAt: 123, hostLastSeen: 0, hostActive: false})")
 s, _ = get(api='remote_state', room='legacyroom')
@@ -276,6 +289,51 @@ hctx.eval("applyRemoteState({ ok: true, mode: 'on', paused: false });")
 ok('수동 정지 상태에서 on 이 와도 임의로 켜지 않음(startAi 호출 없음)', int(hctx.eval('__starts')) == 3 and bool(hctx.eval('wantActive')) is False)
 
 # ---------------------------------------------------------------------------
+# 2b) host.html — 폰에서 방송 시작(AI v2.2): 첫 폴링 기준선 · 새 updatedAt 만 자동 시작
+# ---------------------------------------------------------------------------
+hctx.eval(r"""
+var __startsArgs = [];
+startAi = function (fromRemote) { __startsArgs.push(!!fromRemote); __starts++; wantActive = true; };
+wantActive = false; wasRemotePaused = false; lastRemoteUpdatedAt = null; __starts = 0; __startsArgs = [];
+""")
+
+hctx.eval("applyRemoteState({ ok: true, mode: 'on', paused: false, updatedAt: 5000, hostActive: false });")
+ok('첫 폴링: 지난 mode:on 으로는 자동 시작 안 함', int(hctx.eval('__starts')) == 0 and bool(hctx.eval('wantActive')) is False)
+ok('첫 폴링: lastRemoteUpdatedAt=5000 기준선 기록', int(hctx.eval('lastRemoteUpdatedAt')) == 5000)
+hctx.eval("applyRemoteState({ ok: true, mode: 'on', paused: false, updatedAt: 5000, hostActive: false });")
+ok('같은 updatedAt 재폴링 → 시작 안 함', int(hctx.eval('__starts')) == 0 and bool(hctx.eval('wantActive')) is False)
+
+hctx.eval("applyRemoteState({ ok: true, mode: 'on', paused: false, updatedAt: 8000, hostActive: false });")
+ok('새 updatedAt + mode on → startAi(true) 자동 시작', int(hctx.eval('__starts')) == 1 and
+   bool(hctx.eval('__startsArgs[0]')) is True and bool(hctx.eval('wantActive')) is True)
+ok('lastRemoteUpdatedAt 8000 으로 갱신', int(hctx.eval('lastRemoteUpdatedAt')) == 8000)
+hctx.eval("applyRemoteState({ ok: true, mode: 'on', paused: false, updatedAt: 8000, hostActive: false });")
+ok('자동 시작 뒤 같은 updatedAt 폴링 → 중복 시작 없음', int(hctx.eval('__starts')) == 1)
+
+hctx.eval("applyRemoteState({ ok: true, mode: 'pause', paused: true, updatedAt: 9000 });")
+ok('pause → halt · wasRemotePaused · lastRemoteUpdatedAt 9000', bool(hctx.eval('wantActive')) is False and
+   bool(hctx.eval('wasRemotePaused')) is True and int(hctx.eval('lastRemoteUpdatedAt')) == 9000)
+hctx.eval("applyRemoteState({ ok: true, mode: 'on', paused: false, updatedAt: 10000 });")
+ok('pause 뒤 새 updatedAt 의 on → 재개(startAi 2회)', int(hctx.eval('__starts')) == 2 and bool(hctx.eval('wantActive')) is True)
+
+# 마이크 권한 거부 등으로 startAi 가 실패(wantActive 가 안 켜짐)해도 같은 updatedAt 으로 재시도하지 않는다
+hctx.eval(r"""
+startAi = function (fromRemote) { __starts++; __startsArgs.push(!!fromRemote); };   // 실패: wantActive 를 켜지 않음
+wantActive = false; wasRemotePaused = false; __starts = 0; __startsArgs = [];
+applyRemoteState({ ok: true, mode: 'on', paused: false, updatedAt: 20000, hostActive: false });
+""")
+ok('실패해도 새 updatedAt 에 한 번만 시도', int(hctx.eval('__starts')) == 1 and bool(hctx.eval('wantActive')) is False)
+hctx.eval("applyRemoteState({ ok: true, mode: 'on', paused: false, updatedAt: 20000, hostActive: false }); applyRemoteState({ ok: true, mode: 'on', paused: false, updatedAt: 20000, hostActive: false }); applyRemoteState({ ok: true, mode: 'on', paused: false, updatedAt: 20000, hostActive: false });")
+ok('실패 뒤 폴링 3번 더 와도 재시도 폭주 없음', int(hctx.eval('__starts')) == 1)
+hctx.eval("applyRemoteState({ ok: true, mode: 'on', paused: false, updatedAt: 30000, hostActive: false });")
+ok('실패 뒤 폰에서 ON 재시도(updatedAt 새 값) → 한 번 더 시도', int(hctx.eval('__starts')) == 2)
+
+# 첫 폴링이 pause 이고 이미 듣고 있던 경우는 그대로 일시정지
+hctx.eval("wantActive = true; wasRemotePaused = false; lastRemoteUpdatedAt = null; applyRemoteState({ ok: true, mode: 'pause', paused: true, updatedAt: 40000 });")
+ok('첫 폴링 pause + 듣는 중 → 즉시 halt · 기준선 40000', bool(hctx.eval('wantActive')) is False and
+   bool(hctx.eval('wasRemotePaused')) is True and int(hctx.eval('lastRemoteUpdatedAt')) == 40000)
+
+# ---------------------------------------------------------------------------
 # 3) remote.html — 3단계 모드 매핑
 # ---------------------------------------------------------------------------
 REMOTE_PRELUDE = r"""
@@ -315,6 +373,42 @@ ok('remote 기본 방 main', str(rctx.eval('ROOM')) == 'main')
 ok('remote POLL_MS 3000 · HOST_STALE_MS 12000', int(rctx.eval('POLL_MS')) == 3000 and int(rctx.eval('HOST_STALE_MS')) == 12000)
 ok('remote 3단계 상태 문구', '통역 켜짐 (ON)' in str(rctx.eval('MODE_INFO.on.title')) and
    '일시정지 (Pause)' in str(rctx.eval('MODE_INFO.pause.title')) and '통역 꺼짐 (OFF)' in str(rctx.eval('MODE_INFO.off.title')))
+
+# --- remote.html 방송 시작 버튼(buttonStateFor): mode 가 이미 on 이어도 방송실 PC가 대기 중이면 ON 을 연다 ---
+def bs(expr):
+    return json.loads(str(rctx.eval('JSON.stringify(' + expr + ')')))
+
+rctx.eval('startPendingUntil = 0;')
+b = bs("buttonStateFor('on', 'on', false)")
+ok('ON 버튼: mode on + hostActive false → 열림 · 방송 시작',
+   b.get('disabled') is False and b.get('label') == '방송 시작' and b.get('startable') is True and b.get('pressed') is False, b)
+b = bs("buttonStateFor('on', 'on', true)")
+ok('ON 버튼: mode on + hostActive true → 비활성 · 지금 상태',
+   b.get('disabled') is True and b.get('label') == '지금 상태' and b.get('pressed') is True and b.get('startable') is False, b)
+b = bs("buttonStateFor('on', 'pause', true)")
+ok('ON 버튼: mode pause → 열림 · 누르기', b.get('disabled') is False and b.get('label') == '누르기', b)
+b = bs("buttonStateFor('on', 'off', false)")
+ok('ON 버튼: mode off → 열림 · 누르기', b.get('disabled') is False and b.get('label') == '누르기', b)
+b = bs("buttonStateFor('pause', 'pause', false)")
+ok('Pause 버튼: 현재 상태 → 비활성 · 지금 상태', b.get('disabled') is True and b.get('label') == '지금 상태', b)
+b = bs("buttonStateFor('off', 'off', false)")
+ok('OFF 버튼: 현재 상태 → 비활성 · 지금 상태', b.get('disabled') is True and b.get('label') == '지금 상태', b)
+rctx.eval('startPendingUntil = Date.now() + 5000;')
+b = bs("buttonStateFor('on', 'on', false)")
+ok('방송 시작 직후 → 시작 중… 으로 잠금', b.get('disabled') is True and b.get('pending') is True and b.get('label') == '시작 중…', b)
+rctx.eval('startPendingUntil = 0;')
+
+# applyState: ON + 방송실 PC 대기 중 → 상태 설명이 '방송 시작(ON)' 을 안내, 첫 폴링 뒤 버튼 라벨도 방송 시작
+rctx.eval("applyState({ ok: true, mode: 'on', paused: false, hostActive: false, hostLastSeen: 1000, serverTimeMs: 2000, hostOnline: true, updatedAt: 5000, room: 'remotetest' });")
+desc_wait = str(rctx.eval("document.getElementById('stateDesc').textContent"))
+ok('remote 상태 설명: ON + PC 대기 중 → 방송 시작(ON) 안내', '방송 시작(ON)' in desc_wait and '대기 중' in desc_wait, desc_wait)
+rctx.eval("applyState({ ok: true, mode: 'on', paused: false, hostActive: true, hostLastSeen: 1000, serverTimeMs: 2000, hostOnline: true, updatedAt: 5000, room: 'remotetest' });")
+desc_live = str(rctx.eval("document.getElementById('stateDesc').textContent"))
+ok('remote 상태 설명: 듣는 중이면 기본 문구', desc_live == str(rctx.eval('MODE_INFO.on.desc')), desc_live)
+ok('remote 방송실 PC 상태 문구: 듣는 중', str(rctx.eval("document.getElementById('pcSub').textContent")) == '지금 듣는 중')
+rctx.eval("applyState({ ok: true, mode: 'on', paused: false, hostActive: false, hostLastSeen: 1000, serverTimeMs: 2000, hostOnline: false, updatedAt: 5000, room: 'remotetest' });")
+desc_off = str(rctx.eval("document.getElementById('stateDesc').textContent"))
+ok('remote 상태 설명: PC가 열려 있지 않으면 host.html 안내', '방송실 PC가 아직 열려 있지 않습니다' in desc_off, desc_off)
 
 print('\nTOTAL: %d PASS, %d FAIL' % (passed, failed))
 sys.exit(0 if failed == 0 else 1)

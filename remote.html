@@ -184,7 +184,7 @@
       <span class="badge">📱 Remote</span>
     </div>
     <h1>실시간 통역 리모컨</h1>
-    <p class="sub">폰에서 방송실 PC의 통역을 <b>켜고(ON)</b> · <b>잠시 멈추고(Pause)</b> · <b>끌 수(OFF)</b> 있습니다. 방송실 PC의 <code>host.html</code>이 2.5초마다 이 상태를 확인합니다.</p>
+    <p class="sub">폰에서 방송실 PC의 통역을 <b>켜고(ON)</b> · <b>잠시 멈추고(Pause)</b> · <b>끌 수(OFF)</b> 있습니다. <b>ON을 누르면 열린 방송실 PC에서 바로 시작됩니다.</b> (<code>host.html</code>이 2.5초마다 이 상태를 확인합니다)</p>
   </section>
 
   <!-- PIN 잠금 -->
@@ -234,7 +234,7 @@
         <span class="bigico">▶️</span>
         <span class="txt">
           <span class="t1">통역 켜기 / 재개 (ON)</span>
-          <span class="t2">방송실 PC가 듣기 시작하고 AI 전사·번역(OpenAI)을 다시 켭니다.</span>
+          <span class="t2">방송실 PC가 듣기 시작하고 AI 전사·번역(OpenAI)을 다시 켭니다. 방송실 PC가 대기 중이면 ▶️ 방송 시작을 누르는 즉시 시작됩니다.</span>
         </span>
         <span class="cur" data-cur="on">지금 상태</span>
       </button>
@@ -309,6 +309,7 @@ let busy = false;            // POST 진행 중
 let pollTimer = null;
 let pollBusy = false;
 let lastError = '';
+let startPendingUntil = 0;   // '방송 시작'을 누른 직후 잠깐 '시작 중…'으로 잠가 두 번 누르지 않게
 
 /* ---------------- 서버 통신 ---------------- */
 async function postJson(payload, timeoutMs) {
@@ -399,12 +400,7 @@ function applyState(j) {
   state = j;
   const mode = modeFromState(j);
   const info = MODE_INFO[mode] || MODE_INFO.on;
-
-  const big = $('stateBig');
-  big.className = 'stateBig ' + mode;
-  $('stateIco').textContent = info.ico;
-  $('stateText').textContent = info.title;
-  $('stateDesc').textContent = info.desc;
+  const hostActive = !!j.hostActive;
 
   // 방송실 PC 연결 판정: hostLastSeen 이 12초 안이면 연결됨
   const seen = Number(j.hostLastSeen) || 0;
@@ -412,6 +408,21 @@ function applyState(j) {
   const serverNow = Number(j.serverTimeMs) || now;
   const age = seen ? Math.max(0, serverNow - seen) : Infinity;
   const online = (typeof j.hostOnline === 'boolean') ? j.hostOnline : (age < HOST_STALE_MS);
+
+  if (hostActive) startPendingUntil = 0;   // 방송실 PC가 듣기 시작하면 '시작 중…' 해제
+
+  const big = $('stateBig');
+  big.className = 'stateBig ' + mode;
+  $('stateIco').textContent = info.ico;
+  $('stateText').textContent = info.title;
+  let desc = info.desc;
+  if (mode === 'on' && !hostActive) {
+    desc = online
+      ? '방송실 PC가 연결되어 대기 중입니다. ▶️ 방송 시작(ON)을 누르면 열린 방송실 PC에서 바로 시작됩니다.'
+      : '방송실 PC가 아직 열려 있지 않습니다. host.html을 열고 PIN을 풀어 두면 ON을 누르면 바로 시작됩니다.';
+  }
+  $('stateDesc').textContent = desc;
+
   const pill = $('pcPill'), pcText = $('pcText'), pcSub = $('pcSub');
   pill.className = 'pcpill';
   if (!seen) {
@@ -422,7 +433,7 @@ function applyState(j) {
     pcSub.textContent = Math.round(age / 1000) + '초 전 마지막 연결';
   } else {
     pcText.textContent = '방송실 PC 연결됨';
-    if (j.hostActive && mode === 'on') { pill.classList.add('live'); pcSub.textContent = '지금 듣는 중'; }
+    if (hostActive && mode === 'on') { pill.classList.add('live'); pcSub.textContent = '지금 듣는 중'; }
     else if (mode !== 'on') { pill.classList.add('live'); pcSub.textContent = '대기 중 (연결 유지)'; }
     else { pill.classList.add('idle'); pcSub.textContent = '연결됨 · 아직 듣기 전'; }
   }
@@ -431,17 +442,33 @@ function applyState(j) {
   $('roomChip').textContent = j.room || ROOM;
   $('listenerLink').href = 'index.html?room=' + encodeURIComponent(ROOM);
 
-  // 버튼: 현재 상태는 '지금 상태' 로 비활성, 나머지는 누를 수 있게
+  // 버튼: 현재 상태는 '지금 상태' 로 비활성, 나머지는 누를 수 있게.
+  // 단 mode 가 이미 on 이어도 방송실 PC가 아직 듣지 않고 있으면(hostActive=false) ON 을 '방송 시작'으로 열어 둔다.
   document.querySelectorAll('.act').forEach((b) => {
-    const m = b.dataset.mode;
-    const isCur = (m === mode);
-    b.disabled = busy || isCur;
-    b.setAttribute('aria-pressed', isCur ? 'true' : 'false');
+    const st = buttonStateFor(b.dataset.mode, mode, hostActive);
+    b.disabled = busy || st.disabled;
+    b.setAttribute('aria-pressed', st.pressed ? 'true' : 'false');
     const cur = b.querySelector('.cur');
-    if (cur) cur.textContent = isCur ? '지금 상태' : (busy ? '…' : '누르기');
+    if (cur) cur.textContent = busy ? '…' : st.label;
   });
   $('actErr').textContent = '';
   setRefresh(false, '방금 확인 · ' + fmtTime(now));
+}
+
+/* 버튼 하나의 상태 — 현재 모드와 방송실 PC 가 실제로 듣고 있는지(hostActive)로 정한다.
+   mode 가 이미 'on' 이어도 방송실 PC가 대기 중(hostActive=false)이면 ON 버튼을 '방송 시작'으로 열어,
+   누를 때 set_remote_state {mode:'on'} 을 다시 보내 updatedAt 을 올리고 방송실 PC를 바로 시작시킨다. */
+function buttonStateFor(m, mode, hostActive) {
+  const isCur = (m === mode);
+  const startable = (m === 'on' && mode === 'on' && !hostActive);
+  const pending = startable && Date.now() < startPendingUntil;
+  return {
+    disabled: (isCur && !startable) || pending,
+    pressed: (isCur && !startable),
+    startable: startable,
+    pending: pending,
+    label: startable ? (pending ? '시작 중…' : '방송 시작') : (isCur ? '지금 상태' : '누르기')
+  };
 }
 
 function setRefresh(isErr, text) {
@@ -465,6 +492,7 @@ function toast(msg) {
 async function setMode(mode) {
   if (busy) return;
   if (!MODE_INFO[mode]) return;
+  const prevMode = (state && state.ok) ? modeFromState(state) : null;
   busy = true;
   $('actErr').textContent = '';
   document.querySelectorAll('.act').forEach((b) => { b.disabled = true; });
@@ -472,8 +500,11 @@ async function setMode(mode) {
     const j = await postJson({ action: 'set_remote_state', mode: mode }, 15000);
     if (j && j.ok) {
       busy = false;
+      if (mode === 'on' && !j.hostActive) startPendingUntil = Date.now() + 8000;  // 방송실 PC가 듣기 시작할 때까지 '시작 중…'
       applyState(j);
-      toast(mode === 'on' ? '▶️ 통역을 켰습니다 (ON)' : (mode === 'pause' ? '⏸️ 일시정지했습니다 (Pause)' : '⏹️ 통역을 껐습니다 (OFF)'));
+      toast(mode === 'on'
+        ? (prevMode === 'on' ? '▶️ 방송실 PC에 방송 시작(ON)을 보냈습니다' : '▶️ 통역을 켰습니다 (ON)')
+        : (mode === 'pause' ? '⏸️ 일시정지했습니다 (Pause)' : '⏹️ 통역을 껐습니다 (OFF)'));
       return;
     }
     if (j && j.error === 'bad_pin') {

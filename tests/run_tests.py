@@ -991,7 +991,7 @@ def run_static():
     ai_path = ROOT / 'host-ai.html'
     ok('host-ai.html 존재', ai_path.exists())
     ai_cur = ai_path.read_text(encoding='utf-8') if ai_path.exists() else ''
-    ok('host.html = AI 음성인식+번역 기본 화면(host-ai.html 과 동일)', host_now == ai_cur and "HOST_VERSION = 'AI v2.1'" in host_now)
+    ok('host.html = AI 음성인식+번역 기본 화면(host-ai.html 과 동일)', host_now == ai_cur and "HOST_VERSION = 'AI v2.2'" in host_now)
     for label, ai in [('host.html', host_now), ('host-ai.html', ai_cur)]:
         ok(label + ' AI 화면 헤더 배지 "AI 음성인식+번역"', 'AI 음성인식+번역' in ai and 'id="aiBadge"' in ai)
         ok(label + ' AI 화면 교회 로고', 'assets/kyspc-logo.png' in ai)
@@ -1013,10 +1013,17 @@ def run_static():
         ok(label + ' AI 화면 직접 입력은 translate 액션', "action: 'translate'" in ai and 'buildManualPayload' in ai)
         ok(label + ' AI 화면 VAD 분할(쉼·최대 3초)', 'createVadSegmenter' in ai and 'VAD_MAX_SEGMENT_MS = 3000' in ai and "reason: 'max'" in ai)
         ok(label + ' AI 화면 동시 2건 전송 큐(clientSeq 순서 보장)', 'sendQueue' in ai and 'pumpSend' in ai and 'MAX_INFLIGHT = 2' in ai and 'clientSeq' in ai and 'deliver(item)' in ai)
-        ok(label + ' AI 화면 버전 표기', "HOST_VERSION = 'AI v2.1'" in ai and 'id="verBadge"' in ai)
+        ok(label + ' AI 화면 버전 표기', "HOST_VERSION = 'AI v2.2'" in ai and 'id="verBadge"' in ai)
         ok(label + ' 원격 리모컨 폴링(2.5초·remote_state·role=host)', 'REMOTE_POLL_MS = 2500' in ai and 'api=remote_state' in ai and 'role=host' in ai and 'applyRemoteState' in ai)
         ok(label + ' 원격 3단계(on/pause/off) 배지·배너', 'remoteMode' in ai and 'pauseByRemote' in ai and "remoteChip" in ai and 'remoteBanner' in ai and '일시정지됨 (Pause)' in ai and '통역 꺼짐 (OFF)' in ai)
         ok(label + ' 원격 OFF 즉시 중지(전송 버리고 stopRecorder)', 'stopRecorder(!!discardPending)' in ai and 'sendQueue.length = 0' in ai and 'wasRemotePaused' in ai)
+        ok(label + ' 폰 방송 시작: 첫 폴링은 updatedAt 기준선만 · 새 updatedAt 만 startAi(true)',
+           'lastRemoteUpdatedAt = null' in ai and 'freshRemoteOn' in ai and 'startAi(true)' in ai and 'upd > lastRemoteUpdatedAt' in ai)
+        m_enter = re.search(r'async function enterApp\(\) \{(.*?)\n\}', ai, re.S)
+        ok(label + ' 잠금 해제(enterApp)에서 바로 원격 폴링 시작', bool(m_enter) and 'startRemotePolling();' in m_enter.group(1))
+        ok(label + ' 폰 방송 시작 실패 안내 · 중복 시작 방지(startBusy)',
+           'startBusy' in ai and '폰에서 방송 시작(ON)을 눌렀지만 시작하지 못했습니다' in ai and '그 뒤 폰에서 ▶️ 방송 시작(ON)을 한 번 더 눌러 주세요' in ai)
+        ok(label + ' 폰 방송 시작 실패 시 대기 문구 안내', '폰에서 ▶️ 방송 시작(ON)을 다시 누르거나' in ai)
         ok(label + ' 안내 문구가 기본 host.html 을 가리킴', '기본 주소 <code>host.html</code>' in ai and '실험 버전(host-ai.html)' not in ai)
 
     # ---- remote.html (폰 원격 ON / PAUSE / OFF 리모컨) ----
@@ -1035,6 +1042,10 @@ def run_static():
     ok('리모컨이 /exec 주소와 같은 백엔드 사용', 'AKfycbwdJl2iOykcH8dQ_9s4IGhTK5fs4AaRTd8uwjLfhlI2wfwEI7cjvhr7mXuZlX7dM_IkKA' in rem)
     ok('리모컨 성도 화면 링크·복사', 'index.html?room=' in rem and 'copyLinkBtn' in rem)
     ok('리모컨에 OpenAI 키 없음', 'OPENAI_API_KEY' not in rem and 'sk-' not in rem)
+    ok('리모컨 안내: ON을 누르면 열린 방송실 PC에서 바로 시작됩니다', 'ON을 누르면 열린 방송실 PC에서 바로 시작됩니다.' in rem)
+    ok('리모컨 ON 버튼: mode on + 방송실 PC 대기 중이면 방송 시작으로 열림',
+       'buttonStateFor' in rem and '방송 시작' in rem and 'hostActive' in rem and 'hostOnline' in rem)
+    ok('리모컨 방송 시작 직후 시작 중… 잠금', 'startPendingUntil' in rem and '시작 중…' in rem)
 
     idx = (ROOT / 'index.html').read_text(encoding='utf-8')
     ok('성도 화면 실패 백오프', 'failCount > 0' in idx and 'idleMs < 15000) return 600' in idx)
